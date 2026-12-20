@@ -105,28 +105,29 @@ class PresenceConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(bot, "DATA_DIR", Path(directory)):
                 expected = {"status": "invisible", "activity": "Support"}
-                bot.save_presence_config(3, expected)
-                self.assertEqual(bot.load_presence_config(3), expected)
+                bot.save_presence_config(expected)
+                self.assertEqual(bot.load_presence_config(), expected)
 
-                path = bot.presence_config_path(3)
+                path = bot.presence_config_path()
                 path.write_text('{"status": [], "activity": null}', encoding="utf-8")
                 with self.assertRaises(RuntimeError):
-                    bot.load_presence_config(3)
+                    bot.load_presence_config()
 
 
 class CommunityCommandTests(unittest.TestCase):
-    def test_bot_three_registers_short_presence_ticket_and_invite_commands(self) -> None:
+    def test_single_bot_registers_ticket_and_invite_commands(self) -> None:
         async def verify_commands() -> None:
             with tempfile.TemporaryDirectory() as directory:
                 with (
                     patch.object(bot, "DATA_DIR", Path(directory)),
+                    patch.object(bot, "LOG_DIR", Path(directory) / "logs"),
                     patch.object(
                         bot,
                         "get_logger",
                         return_value=logging.getLogger("community-test"),
                     ),
                 ):
-                    client = bot.create_bot(3)
+                    client = bot.create_bot()
                     try:
                         names = {command.name for command in client.tree.get_commands()}
                         self.assertTrue({"status", "ticket", "invites"} <= names)

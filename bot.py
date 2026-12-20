@@ -31,7 +31,13 @@ load_dotenv(PROJECT_DIR / ".env")
 
 WEBHOOK_URL_PATTERN = re.compile(r"^/api/webhooks/\d+/[^/]+/?$")
 TOKEN_PLACEHOLDER = "REPLACE_WITH_DISCORD_BOT_TOKEN"
-MAIN_BOT_NUMBER = 4
+BOT_NAME = "bot"
+LEGACY_BOT_LABELS = {
+    1: "management",
+    2: "rpg",
+    3: "community",
+    4: "previous",
+}
 ROLE_BUTTON_BLOCKED_PERMISSIONS = (
     "administrator",
     "manage_guild",
@@ -62,32 +68,32 @@ PRESENCE_STATUSES = {
 }
 
 
-def bot_key(number: int) -> str:
-    return f"bot{number}"
+def bot_data_path() -> Path:
+    return DATA_DIR / BOT_NAME
 
 
-def webhook_config_path(number: int) -> Path:
-    return DATA_DIR / bot_key(number) / "webhook_config.json"
+def webhook_config_path() -> Path:
+    return bot_data_path() / "webhook_config.json"
 
 
-def welcome_config_path(number: int) -> Path:
-    return DATA_DIR / bot_key(number) / "welcome_config.json"
+def welcome_config_path() -> Path:
+    return bot_data_path() / "welcome_config.json"
 
 
-def presence_config_path(number: int) -> Path:
-    return DATA_DIR / bot_key(number) / "presence_config.json"
+def presence_config_path() -> Path:
+    return bot_data_path() / "presence_config.json"
 
 
-def rpg_database_path(number: int) -> Path:
-    return DATA_DIR / bot_key(number) / "rpg.sqlite3"
+def rpg_database_path() -> Path:
+    return bot_data_path() / "rpg.sqlite3"
 
 
-def bot3_database_path() -> Path:
-    return DATA_DIR / "bot3" / "features.sqlite3"
+def giveaway_database_path() -> Path:
+    return bot_data_path() / "features.sqlite3"
 
 
 def community_database_path() -> Path:
-    return DATA_DIR / "bot3" / "community.sqlite3"
+    return bot_data_path() / "community.sqlite3"
 
 
 def select_reroll_winners(
@@ -132,8 +138,8 @@ def giveaway_result_description(prize: str, winner_ids: Iterable[int]) -> str:
     return f"獎品：**{escaped_prize}**\n\n得主：\n{winner_mentions}"
 
 
-def get_logger(number: int) -> logging.Logger:
-    key = bot_key(number)
+def get_logger() -> logging.Logger:
+    key = BOT_NAME
     logger = logging.getLogger(f"discord_bot.{key}")
     logger.setLevel(logging.INFO)
     logger.propagate = False
@@ -158,19 +164,8 @@ def get_logger(number: int) -> logging.Logger:
     return logger
 
 
-def load_webhooks(number: int, logger: logging.Logger) -> dict[str, str]:
-    path = webhook_config_path(number)
-    if not path.exists() and number == 1:
-        legacy_path = PROJECT_DIR / "webhook_config.json"
-        if legacy_path.exists():
-            try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                legacy_content = legacy_path.read_text(encoding="utf-8")
-                json.loads(legacy_content)
-                path.write_text(legacy_content, encoding="utf-8")
-            except (OSError, json.JSONDecodeError) as error:
-                raise RuntimeError(f"無法遷移 {legacy_path}") from error
-            logger.info("Migrated the existing webhook configuration to %s", path)
+def load_webhooks() -> dict[str, str]:
+    path = webhook_config_path()
 
     if not path.exists():
         return {}
@@ -188,27 +183,8 @@ def load_webhooks(number: int, logger: logging.Logger) -> dict[str, str]:
     return data
 
 
-def load_main_bot_webhooks(logger: logging.Logger) -> dict[str, str]:
-    path = webhook_config_path(MAIN_BOT_NUMBER)
-    if path.exists():
-        return load_webhooks(MAIN_BOT_NUMBER, logger)
-
-    merged: dict[str, str] = {}
-    for number in (1, 2, 3):
-        merged.update(load_webhooks(number, logger))
-    if merged:
-        try:
-            save_webhooks(MAIN_BOT_NUMBER, merged)
-        except OSError as error:
-            raise RuntimeError(
-                f"無法將舊 Bot 的 Webhook 設定遷移至 {path}"
-            ) from error
-        logger.info("Migrated existing webhook configurations to Bot 4")
-    return merged
-
-
-def save_webhooks(number: int, webhooks: dict[str, str]) -> None:
-    path = webhook_config_path(number)
+def save_webhooks(webhooks: dict[str, str]) -> None:
+    path = webhook_config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = path.with_suffix(".tmp")
     temporary_path.write_text(
@@ -218,8 +194,8 @@ def save_webhooks(number: int, webhooks: dict[str, str]) -> None:
     temporary_path.replace(path)
 
 
-def load_channel_config(number: int, logger: logging.Logger) -> dict[str, str]:
-    path = welcome_config_path(number)
+def load_channel_config(logger: logging.Logger) -> dict[str, str]:
+    path = welcome_config_path()
     if not path.exists():
         return {}
     try:
@@ -235,8 +211,8 @@ def load_channel_config(number: int, logger: logging.Logger) -> dict[str, str]:
     return data
 
 
-def load_presence_config(number: int) -> dict[str, str | None]:
-    path = presence_config_path(number)
+def load_presence_config() -> dict[str, str | None]:
+    path = presence_config_path()
     if not path.exists():
         return {"status": "online", "activity": "/ping"}
     try:
@@ -263,8 +239,8 @@ def load_presence_config(number: int) -> dict[str, str | None]:
     }
 
 
-def save_channel_config(number: int, channels: dict[str, str]) -> None:
-    path = welcome_config_path(number)
+def save_channel_config(channels: dict[str, str]) -> None:
+    path = welcome_config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = path.with_suffix(".tmp")
     temporary_path.write_text(
@@ -274,8 +250,8 @@ def save_channel_config(number: int, channels: dict[str, str]) -> None:
     temporary_path.replace(path)
 
 
-def save_presence_config(number: int, settings: dict[str, str | None]) -> None:
-    path = presence_config_path(number)
+def save_presence_config(settings: dict[str, str | None]) -> None:
+    path = presence_config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = path.with_suffix(".tmp")
     temporary_path.write_text(
@@ -285,8 +261,151 @@ def save_presence_config(number: int, settings: dict[str, str | None]) -> None:
     temporary_path.replace(path)
 
 
-def initialize_bot3_database() -> None:
-    path = bot3_database_path()
+def migrate_legacy_layout(logger: logging.Logger) -> None:
+    bot_data_path().mkdir(parents=True, exist_ok=True)
+
+    def read_webhook_file(path: Path) -> dict[str, str]:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError(f"無法遷移設定檔 {path}") from error
+        if not isinstance(data, dict) or not all(
+            isinstance(guild_id, str) and isinstance(url, str)
+            for guild_id, url in data.items()
+        ):
+            raise RuntimeError(f"{path} 格式錯誤")
+        return data
+
+    def archive_legacy_file(source: Path, label: str) -> None:
+        archive = bot_data_path() / "archive"
+        archive.mkdir(parents=True, exist_ok=True)
+        target = archive / f"legacy-{label}-{source.name}"
+        suffix = 1
+        while target.exists():
+            target = archive / f"legacy-{label}-{suffix}-{source.name}"
+            suffix += 1
+        try:
+            source.replace(target)
+        except OSError as error:
+            raise RuntimeError(f"無法整理舊資料 {source}") from error
+
+    webhook_path = webhook_config_path()
+    legacy_webhook_files = [
+        path
+        for path in (
+            PROJECT_DIR / "webhook_config.json",
+            *(
+                DATA_DIR / f"bot{legacy_number}" / "webhook_config.json"
+                for legacy_number in range(1, 5)
+            ),
+        )
+        if path.exists()
+    ]
+    if not webhook_path.exists():
+        merged_webhooks: dict[str, str] = {}
+        for legacy_path in legacy_webhook_files:
+            merged_webhooks.update(read_webhook_file(legacy_path))
+        if merged_webhooks:
+            try:
+                save_webhooks(merged_webhooks)
+            except OSError as error:
+                raise RuntimeError(
+                    f"無法遷移 Webhook 設定至 {webhook_path}"
+                ) from error
+    for legacy_path in legacy_webhook_files:
+        if legacy_path.exists():
+            directory_name = legacy_path.parent.name
+            legacy_label = "root"
+            if directory_name.startswith("bot"):
+                try:
+                    legacy_label = LEGACY_BOT_LABELS.get(
+                        int(directory_name[3:]),
+                        "previous",
+                    )
+                except ValueError:
+                    legacy_label = "previous"
+            archive_legacy_file(legacy_path, legacy_label)
+
+    database_files = (
+        ("bot1", "antinuke.sqlite3", "antinuke.sqlite3", "management"),
+        ("bot2", "rpg.sqlite3", "rpg.sqlite3", "rpg"),
+        ("bot3", "features.sqlite3", "features.sqlite3", "community"),
+        ("bot3", "community.sqlite3", "community.sqlite3", "community"),
+    )
+    for source_directory, file_name, target_name, label in database_files:
+        source = DATA_DIR / source_directory / file_name
+        target = bot_data_path() / target_name
+        if not source.exists():
+            continue
+        if target.exists():
+            archive_legacy_file(source, label)
+        else:
+            try:
+                source.replace(target)
+            except OSError as error:
+                raise RuntimeError(f"無法遷移資料庫 {source}") from error
+
+    config_files = (
+        (
+            "welcome_config.json",
+            ("bot3", "bot4", "bot2", "bot1"),
+            "community",
+        ),
+        (
+            "presence_config.json",
+            ("bot4", "bot3", "bot2", "bot1"),
+            "previous",
+        ),
+    )
+    for file_name, source_directories, label in config_files:
+        target = bot_data_path() / file_name
+        for source_directory in source_directories:
+            source = DATA_DIR / source_directory / file_name
+            if not source.exists():
+                continue
+            if target.exists():
+                archive_legacy_file(source, label)
+            else:
+                try:
+                    source.replace(target)
+                except OSError as error:
+                    raise RuntimeError(f"無法遷移設定檔 {source}") from error
+
+    log_archives = LOG_DIR / "archive"
+    for legacy_number, label in LEGACY_BOT_LABELS.items():
+        source = LOG_DIR / f"bot{legacy_number}.log"
+        if not source.exists():
+            continue
+        log_archives.mkdir(parents=True, exist_ok=True)
+        target = log_archives / f"legacy-{label}.log"
+        suffix = 1
+        while target.exists():
+            target = log_archives / f"legacy-{label}-{suffix}.log"
+            suffix += 1
+        try:
+            source.replace(target)
+        except OSError as error:
+            raise RuntimeError(f"無法封存舊日誌 {source}") from error
+
+    for legacy_number in range(1, 5):
+        old_directory = DATA_DIR / f"bot{legacy_number}"
+        if old_directory.exists():
+            label = LEGACY_BOT_LABELS[legacy_number]
+            for old_file in old_directory.iterdir():
+                if old_file.is_file():
+                    archive_legacy_file(old_file, label)
+            try:
+                old_directory.rmdir()
+            except OSError:
+                logger.warning(
+                    "Legacy data folder %s still contains unmigrated files",
+                    old_directory.name,
+                )
+    logger.info("Consolidated legacy files under the single bot layout")
+
+
+def initialize_giveaway_database() -> None:
+    path = giveaway_database_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as connection, connection:
         connection.execute(
@@ -361,7 +480,7 @@ def initialize_bot3_database() -> None:
                 try:
                     winners = [int(user_id) for user_id in json.loads(winners_json)]
                 except (json.JSONDecodeError, TypeError, ValueError):
-                    logging.getLogger("discord_bot.bot3").warning(
+                    logging.getLogger("discord_bot.bot").warning(
                         "Invalid stored giveaway winners id=%s",
                         giveaway_id,
                     )
@@ -405,37 +524,25 @@ def validate_webhook_url(url: str) -> None:
         raise ValueError("請提供有效的 Discord Webhook URL。")
 
 
-def get_token(number: int) -> str | None:
-    token = os.getenv(f"DISCORD_TOKEN_{number}", "").strip()
+def get_token() -> str | None:
+    token = os.getenv("DISCORD_TOKEN", "").strip()
     if token == TOKEN_PLACEHOLDER:
         token = ""
-    if number == 1 and not token:
-        token = os.getenv("DISCORD_TOKEN", "").strip()
     if not token or token == TOKEN_PLACEHOLDER:
         return None
     return token
 
 
-def create_bot(number: int) -> commands.Bot:
-    logger = get_logger(number)
-    webhook_config = (
-        load_main_bot_webhooks(logger)
-        if number == MAIN_BOT_NUMBER
-        else load_webhooks(number, logger)
-    )
-    presence_settings = load_presence_config(number)
-    community_config_number = 3 if number == MAIN_BOT_NUMBER else number
-    welcome_channels = (
-        load_channel_config(community_config_number, logger)
-        if number in {3, MAIN_BOT_NUMBER}
-        else {}
-    )
-    if number in {2, MAIN_BOT_NUMBER}:
-        initialize_rpg_database(rpg_database_path(2))
-    if number in {1, MAIN_BOT_NUMBER}:
-        initialize_antinuke_database(DATA_DIR / "bot1" / "antinuke.sqlite3")
-    if number in {3, MAIN_BOT_NUMBER}:
-        initialize_bot3_database()
+def create_bot() -> commands.Bot:
+    logger = get_logger()
+    migrate_legacy_layout(logger)
+    webhook_config = load_webhooks()
+    presence_settings = load_presence_config()
+    welcome_channels = load_channel_config(logger)
+    features = {"management", "rpg", "community"}
+    initialize_rpg_database(rpg_database_path())
+    initialize_antinuke_database(bot_data_path() / "antinuke.sqlite3")
+    initialize_giveaway_database()
 
     intents = discord.Intents.default()
     intents.members = True
@@ -644,8 +751,7 @@ def create_bot(number: int) -> commands.Bot:
                 f"{member.mention}（`{member}`，ID：`{member.id}`）加入伺服器。",
             ),
         )
-        if number in {3, MAIN_BOT_NUMBER}:
-            await send_welcome(member, joined=True)
+        await send_welcome(member, joined=True)
 
     @client.event
     async def on_member_remove(member: discord.Member) -> None:
@@ -656,8 +762,7 @@ def create_bot(number: int) -> commands.Bot:
                 f"{member}（ID：`{member.id}`）離開伺服器。",
             ),
         )
-        if number in {3, MAIN_BOT_NUMBER}:
-            await send_welcome(member, joined=False)
+        await send_welcome(member, joined=False)
 
     @client.event
     async def on_message_delete(message: discord.Message) -> None:
@@ -744,7 +849,7 @@ def create_bot(number: int) -> commands.Bot:
             updated_config = dict(webhook_config)
             updated_config[str(interaction.guild.id)] = url
             try:
-                save_webhooks(number, updated_config)
+                save_webhooks(updated_config)
             except OSError:
                 logger.exception("Failed to save webhook configuration")
                 await interaction.followup.send(
@@ -827,7 +932,7 @@ def create_bot(number: int) -> commands.Bot:
         updated_config = dict(webhook_config)
         del updated_config[guild_id]
         try:
-            save_webhooks(number, updated_config)
+            save_webhooks(updated_config)
         except OSError:
             logger.exception("Failed to remove webhook configuration")
             await interaction.response.send_message(
@@ -846,7 +951,7 @@ def create_bot(number: int) -> commands.Bot:
 
     client.tree.add_command(log_group)
 
-    if number in {1, MAIN_BOT_NUMBER}:
+    if "management" in features:
         mod_group = app_commands.Group(
             name="mod",
             description="管理伺服器成員與訊息",
@@ -1058,17 +1163,15 @@ def create_bot(number: int) -> commands.Bot:
 
         client.tree.add_command(mod_group)
 
-    if number in {2, MAIN_BOT_NUMBER}:
+    if "rpg" in features:
         register_rpg_features(
             client,
-            rpg_database_path(2),
+            rpg_database_path(),
             logger,
-            admin_command_name=(
-                "rpg-admin" if number == MAIN_BOT_NUMBER else "admin"
-            ),
+            admin_command_name="rpg-admin",
         )
 
-    if number in {3, MAIN_BOT_NUMBER}:
+    if "community" in features:
         welcome_group = app_commands.Group(
             name="welcome",
             description="設定成員加入與離開通知",
@@ -1103,7 +1206,7 @@ def create_bot(number: int) -> commands.Bot:
             updated_channels = dict(welcome_channels)
             updated_channels[str(interaction.guild.id)] = str(channel.id)
             try:
-                save_channel_config(community_config_number, updated_channels)
+                save_channel_config(updated_channels)
             except OSError:
                 logger.exception("Failed to save welcome channel configuration")
                 await interaction.response.send_message(
@@ -1145,7 +1248,7 @@ def create_bot(number: int) -> commands.Bot:
             updated_channels = dict(welcome_channels)
             del updated_channels[guild_id]
             try:
-                save_channel_config(community_config_number, updated_channels)
+                save_channel_config(updated_channels)
             except OSError:
                 logger.exception("Failed to remove welcome channel configuration")
                 await interaction.response.send_message(
@@ -1230,7 +1333,7 @@ def create_bot(number: int) -> commands.Bot:
         }
         await interaction.response.defer(ephemeral=True)
         try:
-            save_presence_config(number, updated_settings)
+            save_presence_config(updated_settings)
         except OSError:
             logger.exception("Could not save bot presence configuration")
             await interaction.followup.send(
@@ -1308,7 +1411,7 @@ def create_bot(number: int) -> commands.Bot:
                 "`/log` 設定、測試或移除日誌 Webhook（需管理伺服器）",
             )
         }
-        if number in {1, MAIN_BOT_NUMBER}:
+        if "management" in features:
             categories["moderation"] = (
                 "管理與防護",
                 "`/mod kick` 踢出成員\n"
@@ -1317,20 +1420,16 @@ def create_bot(number: int) -> commands.Bot:
                 "`/mod purge` 清除訊息\n"
                 "`/admin` 設定反核爆偵測（需管理伺服器）",
             )
-        if number in {2, MAIN_BOT_NUMBER}:
+        if "rpg" in features:
             categories["rpg"] = (
                 "RPG 遊戲",
                 "`/rpg` 開啟角色、探索、地城、PvP、裝備與轉職選單。",
             )
             categories["rpg_admin"] = (
                 "RPG 管理",
-                (
-                    "`/rpg-admin` 調整 RPG 規則與玩家數值（需管理伺服器）。"
-                    if number == MAIN_BOT_NUMBER
-                    else "`/admin` 調整 RPG 規則與玩家數值（需管理伺服器）。"
-                ),
+                "`/rpg-admin` 調整 RPG 規則與玩家數值（需管理伺服器）。",
             )
-        if number in {3, MAIN_BOT_NUMBER}:
+        if "community" in features:
             categories["community"] = (
                 "社群功能",
                 "`/welcome set` 設定通知頻道；`/welcome remove` 停用\n"
@@ -1357,7 +1456,7 @@ def create_bot(number: int) -> commands.Bot:
             async def callback(self, select_interaction: discord.Interaction) -> None:
                 title, description = categories[self.values[0]]
                 embed = discord.Embed(
-                    title=f"{bot_key(number).upper()}｜{title}",
+                    title=f"{BOT_NAME.upper()}｜{title}",
                     description=description,
                     color=discord.Color.blurple(),
                 )
@@ -1379,7 +1478,7 @@ def create_bot(number: int) -> commands.Bot:
 
         first_title, first_description = next(iter(categories.values()))
         embed = discord.Embed(
-            title=f"{bot_key(number).upper()}｜{first_title}",
+            title=f"{BOT_NAME.upper()}｜{first_title}",
             description=first_description,
             color=discord.Color.blurple(),
         )
@@ -1389,8 +1488,8 @@ def create_bot(number: int) -> commands.Bot:
             ephemeral=True,
         )
 
-    if number in {3, MAIN_BOT_NUMBER}:
-        register_bot3_features(
+    if "community" in features:
+        register_giveaway_features(
             client=client,
             logger=logger,
             send_log=send_log,
@@ -1401,10 +1500,10 @@ def create_bot(number: int) -> commands.Bot:
             database_path=community_database_path(),
             logger=logger,
         )
-    if number in {1, MAIN_BOT_NUMBER}:
+    if "management" in features:
         register_antinuke(
             client=client,
-            database_path=DATA_DIR / "bot1" / "antinuke.sqlite3",
+            database_path=bot_data_path() / "antinuke.sqlite3",
             logger=logger,
             send_log=send_log,
             make_log_embed=make_log_embed,
@@ -1414,14 +1513,14 @@ def create_bot(number: int) -> commands.Bot:
     return client
 
 
-def register_bot3_features(
+def register_giveaway_features(
     *,
     client: commands.Bot,
     logger: logging.Logger,
     send_log,
     make_log_embed,
 ) -> None:
-    database_path = bot3_database_path()
+    database_path = giveaway_database_path()
     registered_giveaway_views: dict[str, discord.ui.View] = {}
     registered_giveaway_result_views: dict[str, discord.ui.View] = {}
     registered_role_views: dict[int, discord.ui.View] = {}
@@ -2708,55 +2807,35 @@ def register_bot3_features(
     client.add_listener(start_giveaway_worker, "on_ready")
 
 
-async def run_one(number: int, token: str) -> None:
-    logger = get_logger(number)
+async def run_bot(token: str) -> None:
+    logger = get_logger()
     client: commands.Bot | None = None
     try:
-        client = create_bot(number)
-        logger.info("Starting %s", bot_key(number))
+        client = create_bot()
+        logger.info("Starting bot")
         await client.start(token)
     except RuntimeError as error:
-        logger.exception("Could not configure %s: %s", bot_key(number), error)
+        logger.exception("Could not configure the bot: %s", error)
     except discord.PrivilegedIntentsRequired:
-        logger.exception(
-            "Server Members Intent is not enabled for %s",
-            bot_key(number),
-        )
+        logger.exception("Server Members Intent is not enabled")
     except discord.LoginFailure:
-        logger.exception("Invalid token for %s", bot_key(number))
+        logger.exception("Invalid bot token")
     except Exception:
-        logger.exception("Unexpected failure in %s", bot_key(number))
+        logger.exception("Unexpected bot failure")
     finally:
         if client is not None and not client.is_closed():
             await client.close()
 
 
-async def run_many(configured_bots: list[tuple[int, str]]) -> None:
-    await asyncio.gather(
-        *(run_one(number, token) for number, token in configured_bots)
-    )
-
-
-def run_all_bots() -> None:
-    token = get_token(MAIN_BOT_NUMBER)
+def main() -> None:
+    token = get_token()
     if token is None:
-        get_logger(MAIN_BOT_NUMBER).error(
-            "Set DISCORD_TOKEN_%s in the project .env file",
-            MAIN_BOT_NUMBER,
-        )
-        print("錯誤：請在專案資料夾的 .env 設定 DISCORD_TOKEN_4。")
+        get_logger().error("Set DISCORD_TOKEN in the project .env file")
+        print("錯誤：請在專案資料夾的 .env 設定 DISCORD_TOKEN。")
         raise SystemExit(1)
 
-    asyncio.run(run_many([(MAIN_BOT_NUMBER, token)]))
-
-
-def run_single_bot(number: int) -> None:
-    token = get_token(number)
-    if token is None:
-        print(f"錯誤：請在專案資料夾的 .env 設定 DISCORD_TOKEN_{number}")
-        raise SystemExit(1)
-    asyncio.run(run_one(number, token))
+    asyncio.run(run_bot(token))
 
 
 if __name__ == "__main__":
-    run_single_bot(MAIN_BOT_NUMBER)
+    main()

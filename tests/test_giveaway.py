@@ -80,8 +80,8 @@ class BotInputAndEventTests(unittest.TestCase):
     def test_giveaway_history_migration_runs_once(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(bot, "DATA_DIR", Path(directory)):
-                bot.initialize_bot3_database()
-                database_path = bot.bot3_database_path()
+                bot.initialize_giveaway_database()
+                database_path = bot.giveaway_database_path()
                 with closing(sqlite3.connect(database_path)) as connection, connection:
                     due_plan = connection.execute(
                         """
@@ -126,7 +126,7 @@ class BotInputAndEventTests(unittest.TestCase):
                     )
                     connection.execute("PRAGMA user_version = 0")
 
-                bot.initialize_bot3_database()
+                bot.initialize_giveaway_database()
                 with closing(sqlite3.connect(database_path)) as connection, connection:
                     self.assertEqual(
                         connection.execute(
@@ -142,7 +142,7 @@ class BotInputAndEventTests(unittest.TestCase):
                         "WHERE giveaway_id = 'legacy'"
                     )
 
-                bot.initialize_bot3_database()
+                bot.initialize_giveaway_database()
                 with closing(sqlite3.connect(database_path)) as connection, connection:
                     self.assertEqual(
                         connection.execute(
@@ -172,45 +172,51 @@ class BotInputAndEventTests(unittest.TestCase):
                 self.response = FakeResponse()
 
         async def verify_commands() -> None:
-            with (
-                patch.object(bot, "get_logger", return_value=Mock()),
-                patch.object(bot, "load_webhooks", return_value={}),
-                patch.object(bot, "load_channel_config", return_value={}),
-                patch.object(bot, "initialize_bot3_database"),
-                patch.object(bot, "register_bot3_features"),
-            ):
-                client = bot.create_bot(3)
-            try:
-                say = client.tree.get_command("say")
-                self.assertIsNotNone(say)
-                self.assertTrue(say.default_permissions.manage_messages)
-                self.assertTrue(say.checks)
+            with tempfile.TemporaryDirectory() as directory:
+                with (
+                    patch.object(bot, "DATA_DIR", Path(directory)),
+                    patch.object(bot, "LOG_DIR", Path(directory) / "logs"),
+                    patch.object(bot, "get_logger", return_value=Mock()),
+                ):
+                    client = bot.create_bot()
+                try:
+                    say = client.tree.get_command("say")
+                    self.assertIsNotNone(say)
+                    self.assertTrue(say.default_permissions.manage_messages)
+                    self.assertTrue(say.checks)
 
-                interaction = FakeInteraction()
-                help_command = client.tree.get_command("help")
-                self.assertIsNotNone(help_command)
-                await help_command.callback(interaction)
-                view = interaction.response.sent["view"]
-                select = view.children[0]
-                self.assertEqual(
-                    [option.label for option in select.options],
-                    ["常用指令", "社群功能"],
-                )
-            finally:
-                await client.close()
+                    interaction = FakeInteraction()
+                    help_command = client.tree.get_command("help")
+                    self.assertIsNotNone(help_command)
+                    await help_command.callback(interaction)
+                    view = interaction.response.sent["view"]
+                    select = view.children[0]
+                    self.assertEqual(
+                        [option.label for option in select.options],
+                        [
+                            "常用指令",
+                            "管理與防護",
+                            "RPG 遊戲",
+                            "RPG 管理",
+                            "社群功能",
+                        ],
+                    )
+                finally:
+                    await client.close()
 
         asyncio.run(verify_commands())
 
-    def test_bot_four_registers_integrated_commands_without_admin_collision(self) -> None:
+    def test_single_bot_registers_integrated_commands_without_admin_collision(self) -> None:
         async def verify_commands() -> None:
             with tempfile.TemporaryDirectory() as directory:
                 with (
                     patch.object(bot, "DATA_DIR", Path(directory)),
+                    patch.object(bot, "LOG_DIR", Path(directory) / "logs"),
                     patch.object(bot, "get_logger", return_value=Mock()),
                 ):
-                    bot.initialize_bot3_database()
+                    bot.initialize_giveaway_database()
                     with closing(
-                        sqlite3.connect(bot.bot3_database_path())
+                        sqlite3.connect(bot.giveaway_database_path())
                     ) as connection, connection:
                         connection.executemany(
                             """
@@ -239,7 +245,7 @@ class BotInputAndEventTests(unittest.TestCase):
                                 ),
                             ],
                         )
-                    client = bot.create_bot(4)
+                    client = bot.create_bot()
                 try:
                     names = {command.name for command in client.tree.get_commands()}
                     self.assertTrue(
@@ -300,9 +306,10 @@ class BotInputAndEventTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 with (
                     patch.object(bot, "DATA_DIR", Path(directory)),
+                    patch.object(bot, "LOG_DIR", Path(directory) / "logs"),
                     patch.object(bot, "get_logger", return_value=logger),
                 ):
-                    client = bot.create_bot(4)
+                    client = bot.create_bot()
                 try:
                     interaction = SimpleNamespace(
                         type=bot.discord.InteractionType.application_command,
@@ -350,18 +357,48 @@ class BotInputAndEventTests(unittest.TestCase):
 
         asyncio.run(verify_logging())
 
-    def test_legacy_webhooks_migrate_once_to_bot_four(self) -> None:
+    def test_legacy_files_migrate_to_single_bot_layout(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            with patch.object(bot, "DATA_DIR", Path(directory)):
-                bot.save_webhooks(1, {"guild": "https://example.test/one"})
-                bot.save_webhooks(3, {"guild": "https://example.test/three"})
-                migrated = bot.load_main_bot_webhooks(Mock())
+            root = Path(directory)
+            data_directory = root / "data"
+            log_directory = root / "logs"
+            (data_directory / "bot1").mkdir(parents=True)
+            (data_directory / "bot2").mkdir()
+            (data_directory / "bot3").mkdir()
+            (data_directory / "bot1" / "webhook_config.json").write_text(
+                json.dumps({"guild": "https://example.test/one"}),
+                encoding="utf-8",
+            )
+            (data_directory / "bot3" / "webhook_config.json").write_text(
+                json.dumps({"guild": "https://example.test/three"}),
+                encoding="utf-8",
+            )
+            (data_directory / "bot2" / "rpg.sqlite3").write_bytes(b"rpg-data")
+            log_directory.mkdir()
+            (log_directory / "bot1.log").write_text("old log", encoding="utf-8")
+
+            with (
+                patch.object(bot, "DATA_DIR", data_directory),
+                patch.object(bot, "LOG_DIR", log_directory),
+            ):
+                bot.migrate_legacy_layout(Mock())
                 self.assertEqual(
-                    migrated,
+                    bot.load_webhooks(),
                     {"guild": "https://example.test/three"},
                 )
-                bot.save_webhooks(4, {})
-                self.assertEqual(bot.load_main_bot_webhooks(Mock()), {})
+                self.assertEqual(
+                    bot.rpg_database_path().read_bytes(),
+                    b"rpg-data",
+                )
+                self.assertFalse((data_directory / "bot1").exists())
+                self.assertFalse((data_directory / "bot2").exists())
+                self.assertFalse((data_directory / "bot3").exists())
+                self.assertTrue(
+                    (data_directory / "bot" / "archive").is_dir()
+                )
+                self.assertTrue(
+                    (log_directory / "archive" / "legacy-management.log").exists()
+                )
 
 
 if __name__ == "__main__":

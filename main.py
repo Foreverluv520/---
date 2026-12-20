@@ -1,5 +1,5 @@
-from bot import run_all_bots
+from bot import main
 
 
 if __name__ == "__main__":
-    run_all_bots()
+    main()
