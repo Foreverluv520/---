@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 import bot
 from bot import (
+    giveaway_result_description,
     message_edit_has_changed,
     parse_snowflake,
     select_reroll_winners,
@@ -40,6 +41,17 @@ class GiveawayRerollTests(unittest.TestCase):
     def test_reroll_rejects_non_positive_winner_count(self) -> None:
         with self.assertRaises(ValueError):
             select_reroll_winners([1], [], 0)
+
+    def test_draw_result_description_shows_each_winner(self) -> None:
+        description = giveaway_result_description("獎品", [123, 456])
+        self.assertIn("<@123>", description)
+        self.assertIn("<@456>", description)
+
+    def test_draw_result_description_handles_no_entries(self) -> None:
+        self.assertIn(
+            "沒有參加者",
+            giveaway_result_description("獎品", []),
+        )
 
 
 class BotInputAndEventTests(unittest.TestCase):
@@ -188,6 +200,168 @@ class BotInputAndEventTests(unittest.TestCase):
                 await client.close()
 
         asyncio.run(verify_commands())
+
+    def test_bot_four_registers_integrated_commands_without_admin_collision(self) -> None:
+        async def verify_commands() -> None:
+            with tempfile.TemporaryDirectory() as directory:
+                with (
+                    patch.object(bot, "DATA_DIR", Path(directory)),
+                    patch.object(bot, "get_logger", return_value=Mock()),
+                ):
+                    bot.initialize_bot3_database()
+                    with closing(
+                        sqlite3.connect(bot.bot3_database_path())
+                    ) as connection, connection:
+                        connection.executemany(
+                            """
+                            INSERT INTO giveaways (
+                                giveaway_id, guild_id, channel_id, message_id,
+                                prize, winner_count, ends_at, status,
+                                winners_json, announced_at
+                            ) VALUES (?, 1, 2, ?, ?, 1, 1, ?, ?, ?)
+                            """,
+                            [
+                                (
+                                    "a" * 32,
+                                    111,
+                                    "active",
+                                    "active",
+                                    "[]",
+                                    None,
+                                ),
+                                (
+                                    "b" * 32,
+                                    222,
+                                    "completed",
+                                    "completed",
+                                    "[123]",
+                                    1,
+                                ),
+                            ],
+                        )
+                    client = bot.create_bot(4)
+                try:
+                    names = {command.name for command in client.tree.get_commands()}
+                    self.assertTrue(
+                        {
+                            "admin",
+                            "giveaway",
+                            "invites",
+                            "log",
+                            "mod",
+                            "rpg",
+                            "rpg-admin",
+                            "ticket",
+                            "welcome",
+                        }
+                        <= names
+                    )
+                    self.assertNotIn("webhooklog", names)
+                    giveaway = client.tree.get_command("giveaway")
+                    self.assertIsNotNone(giveaway)
+                    self.assertEqual(
+                        {command.name for command in giveaway.commands},
+                        {"create"},
+                    )
+                    view_store = client._connection._view_store
+                    active_custom_ids = {
+                        key[1] for key in view_store._views[111]
+                    }
+                    result_custom_ids = {
+                        key[1] for key in view_store._views[222]
+                    }
+                    self.assertIn(
+                        f"giveaway:participants:{'a' * 32}",
+                        active_custom_ids,
+                    )
+                    self.assertIn(
+                        f"giveaway:reroll:{'b' * 32}",
+                        result_custom_ids,
+                    )
+                    self.assertTrue(
+                        {
+                            "on_guild_emojis_update",
+                            "on_guild_integrations_update",
+                            "on_guild_stickers_update",
+                            "on_guild_update",
+                            "on_member_join",
+                            "on_webhooks_update",
+                        }
+                        <= set(client.extra_events)
+                    )
+                finally:
+                    await client.close()
+
+        asyncio.run(verify_commands())
+
+    def test_command_logging_records_path_without_arguments(self) -> None:
+        async def verify_logging() -> None:
+            logger = Mock()
+            with tempfile.TemporaryDirectory() as directory:
+                with (
+                    patch.object(bot, "DATA_DIR", Path(directory)),
+                    patch.object(bot, "get_logger", return_value=logger),
+                ):
+                    client = bot.create_bot(4)
+                try:
+                    interaction = SimpleNamespace(
+                        type=bot.discord.InteractionType.application_command,
+                        data={
+                            "name": "ticket",
+                            "options": [
+                                {
+                                    "type": 1,
+                                    "name": "setup",
+                                    "options": [
+                                        {
+                                            "type": 3,
+                                            "name": "staff_role",
+                                            "value": "private-value",
+                                        }
+                                    ],
+                                }
+                            ],
+                        },
+                        guild=SimpleNamespace(name="Test Guild"),
+                        guild_id=123,
+                        channel=SimpleNamespace(id=456),
+                        user=SimpleNamespace(
+                            id=789,
+                            mention="<@789>",
+                        ),
+                    )
+                    self.assertTrue(
+                        await client.tree.interaction_check(interaction)
+                    )
+                    await asyncio.sleep(0)
+                    log_call = next(
+                        call
+                        for call in logger.info.call_args_list
+                        if call.args
+                        and call.args[0] == (
+                            "Application command used command=%s user=%s "
+                            "user_id=%s guild=%s guild_id=%s channel_id=%s"
+                        )
+                    )
+                    self.assertIn("ticket setup", str(log_call))
+                    self.assertNotIn("private-value", str(log_call))
+                finally:
+                    await client.close()
+
+        asyncio.run(verify_logging())
+
+    def test_legacy_webhooks_migrate_once_to_bot_four(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(bot, "DATA_DIR", Path(directory)):
+                bot.save_webhooks(1, {"guild": "https://example.test/one"})
+                bot.save_webhooks(3, {"guild": "https://example.test/three"})
+                migrated = bot.load_main_bot_webhooks(Mock())
+                self.assertEqual(
+                    migrated,
+                    {"guild": "https://example.test/three"},
+                )
+                bot.save_webhooks(4, {})
+                self.assertEqual(bot.load_main_bot_webhooks(Mock()), {})
 
 
 if __name__ == "__main__":

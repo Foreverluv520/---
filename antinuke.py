@@ -2,6 +2,7 @@ import asyncio
 import logging
 import sqlite3
 import time
+from collections.abc import Sequence
 from collections import defaultdict, deque
 from contextlib import closing
 from pathlib import Path
@@ -14,6 +15,24 @@ from discord.ext import commands
 DEFAULT_THRESHOLD = 3
 DEFAULT_WINDOW_SECONDS = 10
 ALERT_COOLDOWN_SECONDS = 30
+GUILD_SECURITY_FIELDS = (
+    "verification_level",
+    "explicit_content_filter",
+    "mfa_level",
+    "system_channel_id",
+    "rules_channel_id",
+    "public_updates_channel_id",
+)
+
+
+def has_security_sensitive_guild_change(
+    before: discord.Guild,
+    after: discord.Guild,
+) -> bool:
+    return any(
+        getattr(before, field, None) != getattr(after, field, None)
+        for field in GUILD_SECURITY_FIELDS
+    )
 
 
 def initialize_antinuke_database(database_path: Path) -> None:
@@ -79,6 +98,7 @@ def register_antinuke(
     logger: logging.Logger,
     send_log,
     make_log_embed,
+    admin_command_name: str = "admin",
 ) -> None:
     actor_events: dict[tuple[int, int], deque[float]] = defaultdict(deque)
     last_alert: dict[tuple[int, int], float] = {}
@@ -86,7 +106,7 @@ def register_antinuke(
 
     async def find_executor(
         guild: discord.Guild,
-        target_id: int,
+        target_id: int | None,
         action: discord.AuditLogAction,
         window_seconds: int,
     ) -> discord.User | discord.Member | None:
@@ -98,11 +118,14 @@ def register_antinuke(
             )
             return None
 
-        for attempt in range(3):
+        for attempt in range(5):
             try:
                 async for entry in guild.audit_logs(limit=5, action=action):
                     target = entry.target
-                    if getattr(target, "id", None) != target_id:
+                    if (
+                        target_id is not None
+                        and getattr(target, "id", None) != target_id
+                    ):
                         continue
                     age = (discord.utils.utcnow() - entry.created_at).total_seconds()
                     if age < -2 or age > window_seconds + 3:
@@ -128,13 +151,13 @@ def register_antinuke(
                     error.status,
                 )
                 return None
-            if attempt < 2:
-                await asyncio.sleep(0.5)
+            if attempt < 4:
+                await asyncio.sleep(0.75)
         return None
 
     async def inspect_action(
         guild: discord.Guild,
-        target_id: int,
+        target_id: int | None,
         action: discord.AuditLogAction,
         description: str,
     ) -> None:
@@ -272,6 +295,113 @@ def register_antinuke(
                 "修改成員身分組",
             )
 
+    async def bot_joined(member: discord.Member) -> None:
+        if member.bot:
+            await inspect_action(
+                member.guild,
+                member.id,
+                discord.AuditLogAction.bot_add,
+                "新增機器人",
+            )
+
+    async def guild_updated(
+        before: discord.Guild,
+        after: discord.Guild,
+    ) -> None:
+        if has_security_sensitive_guild_change(before, after):
+            await inspect_action(
+                after,
+                after.id,
+                discord.AuditLogAction.guild_update,
+                "修改伺服器安全設定",
+            )
+
+    async def channel_webhooks_updated(
+        channel: discord.abc.GuildChannel,
+    ) -> None:
+        for action, description in (
+            (discord.AuditLogAction.webhook_create, "建立 Webhook"),
+            (discord.AuditLogAction.webhook_update, "修改 Webhook"),
+            (discord.AuditLogAction.webhook_delete, "刪除 Webhook"),
+        ):
+            await inspect_action(channel.guild, None, action, description)
+
+    async def guild_integrations_updated(guild: discord.Guild) -> None:
+        for action, description in (
+            (discord.AuditLogAction.integration_create, "新增伺服器整合"),
+            (discord.AuditLogAction.integration_update, "修改伺服器整合"),
+            (discord.AuditLogAction.integration_delete, "移除伺服器整合"),
+        ):
+            await inspect_action(guild, None, action, description)
+
+    async def guild_emojis_updated(
+        guild: discord.Guild,
+        before: Sequence[discord.Emoji],
+        after: Sequence[discord.Emoji],
+    ) -> None:
+        old_emojis = {emoji.id: emoji for emoji in before}
+        new_emojis = {emoji.id: emoji for emoji in after}
+        for emoji_id in old_emojis.keys() - new_emojis.keys():
+            await inspect_action(
+                guild,
+                emoji_id,
+                discord.AuditLogAction.emoji_delete,
+                "刪除伺服器表情符號",
+            )
+        for emoji_id in new_emojis.keys() - old_emojis.keys():
+            await inspect_action(
+                guild,
+                emoji_id,
+                discord.AuditLogAction.emoji_create,
+                "建立伺服器表情符號",
+            )
+        for emoji_id in old_emojis.keys() & new_emojis.keys():
+            if any(
+                getattr(old_emojis[emoji_id], field, None)
+                != getattr(new_emojis[emoji_id], field, None)
+                for field in ("name", "roles", "available")
+            ):
+                await inspect_action(
+                    guild,
+                    emoji_id,
+                    discord.AuditLogAction.emoji_update,
+                    "修改伺服器表情符號",
+                )
+
+    async def guild_stickers_updated(
+        guild: discord.Guild,
+        before: Sequence[discord.GuildSticker],
+        after: Sequence[discord.GuildSticker],
+    ) -> None:
+        old_stickers = {sticker.id: sticker for sticker in before}
+        new_stickers = {sticker.id: sticker for sticker in after}
+        for sticker_id in old_stickers.keys() - new_stickers.keys():
+            await inspect_action(
+                guild,
+                sticker_id,
+                discord.AuditLogAction.sticker_delete,
+                "刪除伺服器貼圖",
+            )
+        for sticker_id in new_stickers.keys() - old_stickers.keys():
+            await inspect_action(
+                guild,
+                sticker_id,
+                discord.AuditLogAction.sticker_create,
+                "建立伺服器貼圖",
+            )
+        for sticker_id in old_stickers.keys() & new_stickers.keys():
+            if any(
+                getattr(old_stickers[sticker_id], field, None)
+                != getattr(new_stickers[sticker_id], field, None)
+                for field in ("name", "description", "tags", "format")
+            ):
+                await inspect_action(
+                    guild,
+                    sticker_id,
+                    discord.AuditLogAction.sticker_update,
+                    "修改伺服器貼圖",
+                )
+
     client.add_listener(channel_created, "on_guild_channel_create")
     client.add_listener(channel_deleted, "on_guild_channel_delete")
     client.add_listener(channel_updated, "on_guild_channel_update")
@@ -281,6 +411,15 @@ def register_antinuke(
     client.add_listener(member_banned, "on_member_ban")
     client.add_listener(member_removed, "on_member_remove")
     client.add_listener(member_roles_updated, "on_member_update")
+    client.add_listener(bot_joined, "on_member_join")
+    client.add_listener(guild_updated, "on_guild_update")
+    client.add_listener(channel_webhooks_updated, "on_webhooks_update")
+    client.add_listener(
+        guild_integrations_updated,
+        "on_guild_integrations_update",
+    )
+    client.add_listener(guild_emojis_updated, "on_guild_emojis_update")
+    client.add_listener(guild_stickers_updated, "on_guild_stickers_update")
 
     class SettingsModal(discord.ui.Modal, title="反核爆偵測設定"):
         threshold = discord.ui.TextInput(
@@ -406,7 +545,10 @@ def register_antinuke(
             and interaction.permissions.manage_guild
         )
 
-    @client.tree.command(name="admin", description="開啟伺服器安全管理面板")
+    @client.tree.command(
+        name=admin_command_name,
+        description="開啟伺服器安全管理面板",
+    )
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.checks.has_permissions(manage_guild=True)
@@ -425,7 +567,7 @@ def register_antinuke(
         await interaction.response.send_message(
             f"反核爆偵測目前**{state}**：{window_seconds} 秒內 "
             f"{threshold} 次高風險操作觸發警報。只會通知，不會自動處罰。\n"
-            "警報使用此伺服器已設定的 `/webhooklog`。",
+            "警報使用此伺服器已設定的 `/log`。",
             view=AdminPanel(interaction.user.id),
             ephemeral=True,
         )

@@ -740,6 +740,7 @@ def register_rpg_features(
     client: commands.Bot,
     database_path: Path,
     logger: logging.Logger,
+    admin_command_name: str = "admin",
 ) -> None:
     class OwnedView(discord.ui.View):
         def __init__(self, owner_id: int) -> None:
@@ -1585,7 +1586,10 @@ def register_rpg_features(
             ephemeral=True,
         )
 
-    @client.tree.command(name="admin", description="開啟 RPG 管理面板")
+    @client.tree.command(
+        name=admin_command_name,
+        description="開啟 RPG 管理面板",
+    )
     @app_commands.guild_only()
     @app_commands.default_permissions(manage_guild=True)
     @app_commands.checks.has_permissions(manage_guild=True)

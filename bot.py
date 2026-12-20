@@ -31,7 +31,7 @@ load_dotenv(PROJECT_DIR / ".env")
 
 WEBHOOK_URL_PATTERN = re.compile(r"^/api/webhooks/\d+/[^/]+/?$")
 TOKEN_PLACEHOLDER = "REPLACE_WITH_DISCORD_BOT_TOKEN"
-BOT_COUNT = 3
+MAIN_BOT_NUMBER = 4
 ROLE_BUTTON_BLOCKED_PERMISSIONS = (
     "administrator",
     "manage_guild",
@@ -123,6 +123,15 @@ def message_edit_has_changed(
     )
 
 
+def giveaway_result_description(prize: str, winner_ids: Iterable[int]) -> str:
+    winners = list(winner_ids)
+    escaped_prize = discord.utils.escape_markdown(prize)
+    if not winners:
+        return f"獎品：**{escaped_prize}**\n\n本次抽獎沒有參加者。"
+    winner_mentions = "\n".join(f"• <@{user_id}>" for user_id in winners)
+    return f"獎品：**{escaped_prize}**\n\n得主：\n{winner_mentions}"
+
+
 def get_logger(number: int) -> logging.Logger:
     key = bot_key(number)
     logger = logging.getLogger(f"discord_bot.{key}")
@@ -177,6 +186,25 @@ def load_webhooks(number: int, logger: logging.Logger) -> dict[str, str]:
     ):
         raise RuntimeError(f"{path} 格式錯誤")
     return data
+
+
+def load_main_bot_webhooks(logger: logging.Logger) -> dict[str, str]:
+    path = webhook_config_path(MAIN_BOT_NUMBER)
+    if path.exists():
+        return load_webhooks(MAIN_BOT_NUMBER, logger)
+
+    merged: dict[str, str] = {}
+    for number in (1, 2, 3):
+        merged.update(load_webhooks(number, logger))
+    if merged:
+        try:
+            save_webhooks(MAIN_BOT_NUMBER, merged)
+        except OSError as error:
+            raise RuntimeError(
+                f"無法將舊 Bot 的 Webhook 設定遷移至 {path}"
+            ) from error
+        logger.info("Migrated existing webhook configurations to Bot 4")
+    return merged
 
 
 def save_webhooks(number: int, webhooks: dict[str, str]) -> None:
@@ -390,20 +418,97 @@ def get_token(number: int) -> str | None:
 
 def create_bot(number: int) -> commands.Bot:
     logger = get_logger(number)
-    webhook_config = load_webhooks(number, logger)
-    presence_settings = load_presence_config(number)
-    welcome_channels = (
-        load_channel_config(number, logger) if number == 3 else {}
+    webhook_config = (
+        load_main_bot_webhooks(logger)
+        if number == MAIN_BOT_NUMBER
+        else load_webhooks(number, logger)
     )
-    if number == 2:
-        initialize_rpg_database(rpg_database_path(number))
-    if number == 1:
+    presence_settings = load_presence_config(number)
+    community_config_number = 3 if number == MAIN_BOT_NUMBER else number
+    welcome_channels = (
+        load_channel_config(community_config_number, logger)
+        if number in {3, MAIN_BOT_NUMBER}
+        else {}
+    )
+    if number in {2, MAIN_BOT_NUMBER}:
+        initialize_rpg_database(rpg_database_path(2))
+    if number in {1, MAIN_BOT_NUMBER}:
         initialize_antinuke_database(DATA_DIR / "bot1" / "antinuke.sqlite3")
-    if number == 3:
+    if number in {3, MAIN_BOT_NUMBER}:
         initialize_bot3_database()
 
     intents = discord.Intents.default()
     intents.members = True
+
+    class LoggedCommandTree(app_commands.CommandTree):
+        async def interaction_check(
+            self,
+            interaction: discord.Interaction,
+        ) -> bool:
+            if interaction.type is not discord.InteractionType.autocomplete:
+                data = interaction.data
+                command_name = (
+                    data.get("name", "unknown")
+                    if isinstance(data, dict)
+                    else "unknown"
+                )
+                options = data.get("options", []) if isinstance(data, dict) else []
+                command_path = [str(command_name)]
+                while isinstance(options, list):
+                    subcommand = next(
+                        (
+                            option
+                            for option in options
+                            if isinstance(option, dict)
+                            and option.get("type") in {1, 2}
+                        ),
+                        None,
+                    )
+                    if subcommand is None:
+                        break
+                    command_path.append(str(subcommand.get("name", "unknown")))
+                    options = subcommand.get("options", [])
+
+                guild = interaction.guild
+                channel = interaction.channel
+                full_command = " ".join(command_path)
+                logger.info(
+                    "Application command used command=%s user=%s user_id=%s "
+                    "guild=%s guild_id=%s channel_id=%s",
+                    full_command,
+                    interaction.user,
+                    interaction.user.id,
+                    guild.name if guild is not None else "DM",
+                    interaction.guild_id,
+                    getattr(channel, "id", None),
+                )
+                if interaction.guild_id is not None:
+                    command_log_url = webhook_config.get(
+                        str(interaction.guild_id)
+                    )
+                    task = asyncio.create_task(
+                        send_log_to_webhook(
+                            command_log_url,
+                            make_log_embed(
+                                "指令使用",
+                                f"指令：`/{full_command}`\n"
+                                f"使用者：{interaction.user.mention} "
+                                f"（ID：`{interaction.user.id}`）\n"
+                                f"頻道 ID：`{getattr(channel, 'id', 'unknown')}`",
+                            ),
+                        )
+                    )
+
+                    def report_log_failure(
+                        completed_task: asyncio.Task[bool],
+                    ) -> None:
+                        try:
+                            completed_task.result()
+                        except Exception:
+                            logger.exception("Could not log application command")
+
+                    task.add_done_callback(report_log_failure)
+            return await super().interaction_check(interaction)
 
     class ConfiguredBot(commands.Bot):
         async def setup_hook(self) -> None:
@@ -424,7 +529,11 @@ def create_bot(number: int) -> commands.Bot:
             await self.tree.sync()
             logger.info("Global slash commands synced; propagation may take up to an hour")
 
-    client = ConfiguredBot(command_prefix="!", intents=intents)
+    client = ConfiguredBot(
+        command_prefix="!",
+        intents=intents,
+        tree_cls=LoggedCommandTree,
+    )
 
     class BotOwnerCheckFailure(app_commands.CheckFailure):
         pass
@@ -450,7 +559,15 @@ def create_bot(number: int) -> commands.Bot:
         logger.info("Discord Gateway connection resumed")
 
     async def send_log(guild_id: int, embed: discord.Embed) -> bool:
-        url = webhook_config.get(str(guild_id))
+        return await send_log_to_webhook(
+            webhook_config.get(str(guild_id)),
+            embed,
+        )
+
+    async def send_log_to_webhook(
+        url: str | None,
+        embed: discord.Embed,
+    ) -> bool:
         if not url:
             return False
 
@@ -527,7 +644,7 @@ def create_bot(number: int) -> commands.Bot:
                 f"{member.mention}（`{member}`，ID：`{member.id}`）加入伺服器。",
             ),
         )
-        if number == 3:
+        if number in {3, MAIN_BOT_NUMBER}:
             await send_welcome(member, joined=True)
 
     @client.event
@@ -539,7 +656,7 @@ def create_bot(number: int) -> commands.Bot:
                 f"{member}（ID：`{member.id}`）離開伺服器。",
             ),
         )
-        if number == 3:
+        if number in {3, MAIN_BOT_NUMBER}:
             await send_welcome(member, joined=False)
 
     @client.event
@@ -644,15 +761,15 @@ def create_bot(number: int) -> commands.Bot:
                 ephemeral=True,
             )
 
-    webhooklog_group = app_commands.Group(
-        name="webhooklog",
+    log_group = app_commands.Group(
+        name="log",
         description="設定伺服器 Webhook 日誌",
         default_permissions=discord.Permissions(manage_guild=True),
     )
 
-    @webhooklog_group.command(name="set", description="設定此伺服器的日誌 Webhook")
+    @log_group.command(name="set", description="設定此伺服器的日誌 Webhook")
     @app_commands.checks.has_permissions(manage_guild=True)
-    async def webhooklog_set(interaction: discord.Interaction) -> None:
+    async def log_set(interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.response.send_message(
                 "此指令只能在伺服器中使用。",
@@ -661,9 +778,9 @@ def create_bot(number: int) -> commands.Bot:
             return
         await interaction.response.send_modal(WebhookSetupModal())
 
-    @webhooklog_group.command(name="test", description="傳送測試日誌")
+    @log_group.command(name="test", description="傳送測試日誌")
     @app_commands.checks.has_permissions(manage_guild=True)
-    async def webhooklog_test(interaction: discord.Interaction) -> None:
+    async def log_test(interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.response.send_message(
                 "此指令只能在伺服器中使用。",
@@ -672,7 +789,7 @@ def create_bot(number: int) -> commands.Bot:
             return
         if str(interaction.guild.id) not in webhook_config:
             await interaction.response.send_message(
-                "尚未設定日誌 Webhook，請先使用 `/webhooklog set`。",
+                "尚未設定日誌 Webhook，請先使用 `/log set`。",
                 ephemeral=True,
             )
             return
@@ -689,9 +806,9 @@ def create_bot(number: int) -> commands.Bot:
         )
         await interaction.followup.send(message, ephemeral=True)
 
-    @webhooklog_group.command(name="remove", description="移除此伺服器的日誌 Webhook")
+    @log_group.command(name="remove", description="移除此伺服器的日誌 Webhook")
     @app_commands.checks.has_permissions(manage_guild=True)
-    async def webhooklog_remove(interaction: discord.Interaction) -> None:
+    async def log_remove(interaction: discord.Interaction) -> None:
         if interaction.guild is None:
             await interaction.response.send_message(
                 "此指令只能在伺服器中使用。",
@@ -727,9 +844,9 @@ def create_bot(number: int) -> commands.Bot:
             ephemeral=True,
         )
 
-    client.tree.add_command(webhooklog_group)
+    client.tree.add_command(log_group)
 
-    if number == 1:
+    if number in {1, MAIN_BOT_NUMBER}:
         mod_group = app_commands.Group(
             name="mod",
             description="管理伺服器成員與訊息",
@@ -941,14 +1058,17 @@ def create_bot(number: int) -> commands.Bot:
 
         client.tree.add_command(mod_group)
 
-    if number == 2:
+    if number in {2, MAIN_BOT_NUMBER}:
         register_rpg_features(
             client,
-            rpg_database_path(number),
+            rpg_database_path(2),
             logger,
+            admin_command_name=(
+                "rpg-admin" if number == MAIN_BOT_NUMBER else "admin"
+            ),
         )
 
-    if number == 3:
+    if number in {3, MAIN_BOT_NUMBER}:
         welcome_group = app_commands.Group(
             name="welcome",
             description="設定成員加入與離開通知",
@@ -983,7 +1103,7 @@ def create_bot(number: int) -> commands.Bot:
             updated_channels = dict(welcome_channels)
             updated_channels[str(interaction.guild.id)] = str(channel.id)
             try:
-                save_channel_config(number, updated_channels)
+                save_channel_config(community_config_number, updated_channels)
             except OSError:
                 logger.exception("Failed to save welcome channel configuration")
                 await interaction.response.send_message(
@@ -1025,7 +1145,7 @@ def create_bot(number: int) -> commands.Bot:
             updated_channels = dict(welcome_channels)
             del updated_channels[guild_id]
             try:
-                save_channel_config(number, updated_channels)
+                save_channel_config(community_config_number, updated_channels)
             except OSError:
                 logger.exception("Failed to remove welcome channel configuration")
                 await interaction.response.send_message(
@@ -1185,10 +1305,10 @@ def create_bot(number: int) -> commands.Bot:
                 "`/info` 查看機器人資訊\n"
                 "`/status` 設定 Bot 狀態（僅機器人擁有者）\n"
                 "`/say` 以機器人身分傳訊息（需管理訊息權限）\n"
-                "`/webhooklog` 設定、測試或移除日誌 Webhook（需管理伺服器）",
+                "`/log` 設定、測試或移除日誌 Webhook（需管理伺服器）",
             )
         }
-        if number == 1:
+        if number in {1, MAIN_BOT_NUMBER}:
             categories["moderation"] = (
                 "管理與防護",
                 "`/mod kick` 踢出成員\n"
@@ -1197,20 +1317,24 @@ def create_bot(number: int) -> commands.Bot:
                 "`/mod purge` 清除訊息\n"
                 "`/admin` 設定反核爆偵測（需管理伺服器）",
             )
-        elif number == 2:
+        if number in {2, MAIN_BOT_NUMBER}:
             categories["rpg"] = (
                 "RPG 遊戲",
                 "`/rpg` 開啟角色、探索、地城、PvP、裝備與轉職選單。",
             )
             categories["rpg_admin"] = (
                 "RPG 管理",
-                "`/admin` 調整 RPG 規則與玩家數值（需管理伺服器）。",
+                (
+                    "`/rpg-admin` 調整 RPG 規則與玩家數值（需管理伺服器）。"
+                    if number == MAIN_BOT_NUMBER
+                    else "`/admin` 調整 RPG 規則與玩家數值（需管理伺服器）。"
+                ),
             )
-        else:
+        if number in {3, MAIN_BOT_NUMBER}:
             categories["community"] = (
                 "社群功能",
                 "`/welcome set` 設定通知頻道；`/welcome remove` 停用\n"
-                "`/giveaway create` 建立抽獎；`/giveaway reroll` 重抽\n"
+                "`/giveaway create` 建立抽獎；完成後由抽獎訊息按鈕重抽\n"
                 "`/rolebutton create` 建立身分組按鈕；`/rolebutton remove` 移除\n"
                 "`/ticket setup` 設定工單；`/ticket panel` 發布開單面板\n"
                 "`/invites check` 查詢；`/invites leaderboard` 排行\n"
@@ -1265,7 +1389,7 @@ def create_bot(number: int) -> commands.Bot:
             ephemeral=True,
         )
 
-    if number == 3:
+    if number in {3, MAIN_BOT_NUMBER}:
         register_bot3_features(
             client=client,
             logger=logger,
@@ -1277,13 +1401,14 @@ def create_bot(number: int) -> commands.Bot:
             database_path=community_database_path(),
             logger=logger,
         )
-    if number == 1:
+    if number in {1, MAIN_BOT_NUMBER}:
         register_antinuke(
             client=client,
             database_path=DATA_DIR / "bot1" / "antinuke.sqlite3",
             logger=logger,
             send_log=send_log,
             make_log_embed=make_log_embed,
+            admin_command_name="admin",
         )
 
     return client
@@ -1298,6 +1423,7 @@ def register_bot3_features(
 ) -> None:
     database_path = bot3_database_path()
     registered_giveaway_views: dict[str, discord.ui.View] = {}
+    registered_giveaway_result_views: dict[str, discord.ui.View] = {}
     registered_role_views: dict[int, discord.ui.View] = {}
     giveaway_worker_task: asyncio.Task[None] | None = None
 
@@ -1362,6 +1488,185 @@ def register_bot3_features(
             ephemeral=True,
         )
 
+    def get_giveaway_participant_page(
+        giveaway_id: str,
+        guild_id: int,
+        page: int,
+        page_size: int,
+    ) -> tuple[list[int], int]:
+        with closing(sqlite3.connect(database_path, timeout=10)) as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM giveaways WHERE giveaway_id = ? AND guild_id = ?",
+                (giveaway_id, guild_id),
+            ).fetchone()
+            if exists is None:
+                return [], -1
+            total = connection.execute(
+                """
+                SELECT COUNT(*) FROM giveaway_entries
+                WHERE giveaway_id = ?
+                """,
+                (giveaway_id,),
+            ).fetchone()[0]
+            user_ids = [
+                row[0]
+                for row in connection.execute(
+                    """
+                    SELECT user_id FROM giveaway_entries
+                    WHERE giveaway_id = ?
+                    ORDER BY rowid
+                    LIMIT ? OFFSET ?
+                    """,
+                    (giveaway_id, page_size, page * page_size),
+                ).fetchall()
+            ]
+        return user_ids, total
+
+    class GiveawayParticipantsView(discord.ui.View):
+        page_size = 20
+
+        def __init__(
+            self,
+            giveaway_id: str,
+            guild_id: int,
+            total: int,
+            page: int = 0,
+        ) -> None:
+            super().__init__(timeout=180)
+            self.giveaway_id = giveaway_id
+            self.guild_id = guild_id
+            self.total = total
+            self.page = page
+            self.previous_page.disabled = page == 0
+            self.next_page.disabled = (page + 1) * self.page_size >= total
+
+        def make_embed(self, user_ids: list[int]) -> discord.Embed:
+            page_count = max(1, (self.total + self.page_size - 1) // self.page_size)
+            guild = client.get_guild(self.guild_id)
+            entries = (
+                "\n".join(
+                    f"{self.page * self.page_size + index + 1}. "
+                    f"{discord.utils.escape_markdown(member.display_name)} "
+                    f"(<@{user_id}>)"
+                    if guild is not None
+                    and (member := guild.get_member(user_id)) is not None
+                    else (
+                        f"{self.page * self.page_size + index + 1}. "
+                        f"<@{user_id}> (`{user_id}`)"
+                    )
+                    for index, user_id in enumerate(user_ids)
+                )
+                if user_ids
+                else "目前沒有參加者。"
+            )
+            embed = discord.Embed(
+                title=f"抽獎參加者（{self.total}）",
+                description=entries,
+                color=discord.Color.blurple(),
+            )
+            embed.set_footer(text=f"第 {self.page + 1}/{page_count} 頁")
+            return embed
+
+        async def change_page(
+            self,
+            interaction: discord.Interaction,
+            page: int,
+        ) -> None:
+            self.page = page
+            self.previous_page.disabled = page == 0
+            self.next_page.disabled = (
+                (page + 1) * self.page_size >= self.total
+            )
+            await interaction.response.defer()
+            try:
+                user_ids, total = get_giveaway_participant_page(
+                    self.giveaway_id,
+                    self.guild_id,
+                    self.page,
+                    self.page_size,
+                )
+                if total < 0:
+                    await interaction.edit_original_response(
+                        content="找不到這個抽獎的參加名單。",
+                        embed=None,
+                        view=None,
+                    )
+                    return
+                self.total = total
+                await interaction.edit_original_response(
+                    content=None,
+                    embed=self.make_embed(user_ids),
+                    view=self,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except sqlite3.Error:
+                logger.exception("Could not read giveaway participants")
+                await interaction.followup.send(
+                    "讀取參加名單失敗，請稍後再試。",
+                    ephemeral=True,
+                )
+
+        @discord.ui.button(label="上一頁", style=discord.ButtonStyle.secondary)
+        async def previous_page(
+            self,
+            interaction: discord.Interaction,
+            _button: discord.ui.Button,
+        ) -> None:
+            _ = _button
+            await self.change_page(interaction, max(0, self.page - 1))
+
+        @discord.ui.button(label="下一頁", style=discord.ButtonStyle.secondary)
+        async def next_page(
+            self,
+            interaction: discord.Interaction,
+            _button: discord.ui.Button,
+        ) -> None:
+            _ = _button
+            await self.change_page(interaction, self.page + 1)
+
+    async def handle_giveaway_participants(
+        giveaway_id: str,
+        interaction: discord.Interaction,
+    ) -> None:
+        if interaction.guild_id is None:
+            await interaction.response.send_message(
+                "只能在伺服器中查看抽獎名單。",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.defer(ephemeral=True)
+        try:
+            user_ids, total = get_giveaway_participant_page(
+                giveaway_id,
+                interaction.guild_id,
+                0,
+                GiveawayParticipantsView.page_size,
+            )
+        except sqlite3.Error:
+            logger.exception("Could not read giveaway participants")
+            await interaction.followup.send(
+                "讀取參加名單失敗，請稍後再試。",
+                ephemeral=True,
+            )
+            return
+        if total < 0:
+            await interaction.followup.send(
+                "找不到這個抽獎。",
+                ephemeral=True,
+            )
+            return
+        view = GiveawayParticipantsView(
+            giveaway_id,
+            interaction.guild_id,
+            total,
+        )
+        await interaction.followup.send(
+            embed=view.make_embed(user_ids),
+            view=view,
+            allowed_mentions=discord.AllowedMentions.none(),
+            ephemeral=True,
+        )
+
     class GiveawayJoinButton(discord.ui.Button):
         def __init__(self, giveaway_id: str, disabled: bool = False) -> None:
             super().__init__(
@@ -1375,10 +1680,72 @@ def register_bot3_features(
         async def callback(self, interaction: discord.Interaction) -> None:
             await handle_giveaway_join(self.giveaway_id, interaction)
 
+    class GiveawayParticipantsButton(discord.ui.Button):
+        def __init__(self, giveaway_id: str) -> None:
+            super().__init__(
+                label="查看參加者",
+                style=discord.ButtonStyle.secondary,
+                custom_id=f"giveaway:participants:{giveaway_id}",
+            )
+            self.giveaway_id = giveaway_id
+
+        async def callback(self, interaction: discord.Interaction) -> None:
+            await handle_giveaway_participants(self.giveaway_id, interaction)
+
     class GiveawayView(discord.ui.View):
         def __init__(self, giveaway_id: str, disabled: bool = False) -> None:
             super().__init__(timeout=None)
             self.add_item(GiveawayJoinButton(giveaway_id, disabled))
+            self.add_item(GiveawayParticipantsButton(giveaway_id))
+
+    class GiveawayRerollButton(discord.ui.Button):
+        def __init__(self, giveaway_id: str) -> None:
+            super().__init__(
+                label="重新抽獎",
+                style=discord.ButtonStyle.primary,
+                custom_id=f"giveaway:reroll:{giveaway_id}",
+            )
+            self.giveaway_id = giveaway_id
+
+        async def callback(self, interaction: discord.Interaction) -> None:
+            await handle_giveaway_reroll(self.giveaway_id, interaction)
+
+    class GiveawayResultView(discord.ui.View):
+        def __init__(self, giveaway_id: str) -> None:
+            super().__init__(timeout=None)
+            self.add_item(GiveawayRerollButton(giveaway_id))
+
+        async def interaction_check(
+            self,
+            interaction: discord.Interaction,
+        ) -> bool:
+            if interaction.guild is None or not interaction.permissions.manage_guild:
+                await interaction.response.send_message(
+                    "只有具備「管理伺服器」權限的成員可以重新抽獎。",
+                    ephemeral=True,
+                )
+                return False
+            return True
+
+        async def on_error(
+            self,
+            interaction: discord.Interaction,
+            error: Exception,
+            _item: discord.ui.Item,
+        ) -> None:
+            _ = _item
+            logger.error(
+                "Giveaway reroll button failed",
+                exc_info=(type(error), error, error.__traceback__),
+            )
+            message = "重新抽獎失敗，請稍後再試。"
+            if interaction.response.is_done():
+                await interaction.followup.send(message, ephemeral=True)
+            else:
+                await interaction.response.send_message(
+                    message,
+                    ephemeral=True,
+                )
 
     async def handle_role_toggle(
         role_id: int,
@@ -1472,6 +1839,14 @@ def register_bot3_features(
             WHERE status = 'active' AND message_id IS NOT NULL
             """
         ).fetchall()
+        completed_giveaways = connection.execute(
+            """
+            SELECT giveaway_id, message_id
+            FROM giveaways
+            WHERE status = 'completed' AND announced_at IS NOT NULL
+              AND message_id IS NOT NULL
+            """
+        ).fetchall()
         role_panels = connection.execute(
             "SELECT message_id, role_id, label FROM role_panels"
         ).fetchall()
@@ -1480,6 +1855,10 @@ def register_bot3_features(
         view = GiveawayView(giveaway_id)
         client.add_view(view, message_id=message_id)
         registered_giveaway_views[giveaway_id] = view
+    for giveaway_id, message_id in completed_giveaways:
+        view = GiveawayResultView(giveaway_id)
+        client.add_view(view, message_id=message_id)
+        registered_giveaway_result_views[giveaway_id] = view
     for message_id, role_id, label in role_panels:
         view = RoleToggleView(role_id, label)
         client.add_view(view, message_id=message_id)
@@ -1593,38 +1972,96 @@ def register_bot3_features(
         except (json.JSONDecodeError, TypeError, ValueError):
             logger.exception("Invalid stored giveaway winners id=%s", giveaway_id)
             return
+        embed = discord.Embed(
+            title="🎉 抽獎結果",
+            description=giveaway_result_description(prize, winner_ids),
+            color=discord.Color.gold(),
+        )
+        embed.set_footer(text=f"抽獎 ID：{giveaway_id}")
+        result_view = GiveawayResultView(giveaway_id)
+        original_updated = False
         if message_id is not None:
             try:
                 message = await channel.fetch_message(message_id)
-                await message.edit(view=GiveawayView(giveaway_id, disabled=True))
+                await message.edit(
+                    content="抽獎已結束，得主如下：",
+                    embed=embed,
+                    view=result_view,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+                original_updated = True
             except discord.NotFound:
                 logger.warning("Giveaway message %s no longer exists", message_id)
             except discord.HTTPException as error:
-                logger.error("Could not update giveaway message (HTTP %s)", error.status)
-                return
+                logger.error(
+                    "Could not update giveaway message (HTTP %s)",
+                    error.status,
+                )
 
         registered_view = registered_giveaway_views.pop(giveaway_id, None)
         if registered_view is not None and message_id is not None:
             client.remove_view(registered_view, message_id=message_id)
 
-        if winner_ids:
-            winner_text = " ".join(f"<@{user_id}>" for user_id in winner_ids)
-            result = f"🎉「{prize}」抽獎結果：恭喜 {winner_text}！"
-        else:
-            result = f"「{prize}」抽獎結束，沒有參加者。"
-
-        try:
-            await channel.send(
-                result,
-                allowed_mentions=discord.AllowedMentions(
-                    users=True,
-                    roles=False,
-                    everyone=False,
-                ),
+        if original_updated and message_id is not None:
+            registered_result_view = registered_giveaway_result_views.pop(
+                giveaway_id,
+                None,
             )
-        except discord.HTTPException as error:
-            logger.error("Could not announce giveaway result (HTTP %s)", error.status)
-            return
+            if registered_result_view is not None:
+                client.remove_view(
+                    registered_result_view,
+                    message_id=message_id,
+                )
+            client.add_view(result_view, message_id=message_id)
+            registered_giveaway_result_views[giveaway_id] = result_view
+        else:
+            try:
+                result_message = await channel.send(
+                    content="抽獎已結束，得主如下：",
+                    embed=embed,
+                    view=result_view,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except discord.HTTPException as error:
+                logger.error(
+                    "Could not publish giveaway result (HTTP %s)",
+                    error.status,
+                )
+                return
+            message_id = result_message.id
+            client.add_view(result_view, message_id=message_id)
+            registered_giveaway_result_views[giveaway_id] = result_view
+            with closing(
+                sqlite3.connect(database_path, timeout=10)
+            ) as connection, connection:
+                connection.execute(
+                    "UPDATE giveaways SET message_id = ? WHERE giveaway_id = ?",
+                    (message_id, giveaway_id),
+                )
+
+        if original_updated and winner_ids:
+            winner_mentions = " ".join(
+                f"<@{user_id}>" for user_id in winner_ids
+            )
+            result_text = (
+                f"🎉「{discord.utils.escape_markdown(prize)}」抽獎結果："
+                f"恭喜 {winner_mentions}！"
+            )
+            try:
+                await channel.send(
+                    result_text,
+                    allowed_mentions=discord.AllowedMentions(
+                        users=True,
+                        roles=False,
+                        everyone=False,
+                    ),
+                )
+            except discord.HTTPException as error:
+                logger.error(
+                    "Could not announce giveaway winners (HTTP %s)",
+                    error.status,
+                )
+                return
 
         with closing(
             sqlite3.connect(database_path, timeout=10)
@@ -1805,20 +2242,19 @@ def register_bot3_features(
             ephemeral=True,
         )
 
-    @giveaway_group.command(name="reroll", description="抽出新的抽獎得主")
-    @app_commands.checks.has_permissions(manage_guild=True)
-    @app_commands.describe(giveaway_id="抽獎訊息中的抽獎 ID")
-    async def giveaway_reroll(
-        interaction: discord.Interaction,
+    async def handle_giveaway_reroll(
         giveaway_id: str,
+        interaction: discord.Interaction,
     ) -> None:
-        if interaction.guild_id is None:
+        if (
+            interaction.guild_id is None
+            or not interaction.permissions.manage_guild
+        ):
             await interaction.response.send_message(
-                "此指令只能在伺服器中使用。",
+                "只有具備「管理伺服器」權限的成員可以重新抽獎。",
                 ephemeral=True,
             )
             return
-        giveaway_id = giveaway_id.strip()
         if not re.fullmatch(r"[a-f0-9]{32}", giveaway_id):
             await interaction.response.send_message(
                 "抽獎 ID 格式無效。",
@@ -1834,7 +2270,7 @@ def register_bot3_features(
                 connection.execute("BEGIN IMMEDIATE")
                 giveaway = connection.execute(
                     """
-                    SELECT channel_id, prize, winner_count, winners_json
+                    SELECT channel_id, prize, winner_count, message_id
                     FROM giveaways
                     WHERE giveaway_id = ? AND guild_id = ?
                       AND status = 'completed' AND announced_at IS NOT NULL
@@ -1848,14 +2284,23 @@ def register_bot3_features(
                         ephemeral=True,
                     )
                     return
+                if (
+                    interaction.message is not None
+                    and giveaway[3] != interaction.message.id
+                ):
+                    connection.rollback()
+                    await interaction.followup.send(
+                        "這個重抽按鈕已過期，請使用最新的抽獎結果訊息。",
+                        ephemeral=True,
+                    )
+                    return
 
                 entries = [
                     row[0]
                     for row in connection.execute(
                         """
-                        SELECT e.user_id
-                        FROM giveaway_entries e
-                        WHERE e.giveaway_id = ?
+                        SELECT user_id FROM giveaway_entries
+                        WHERE giveaway_id = ?
                         """,
                         (giveaway_id,),
                     ).fetchall()
@@ -1909,16 +2354,83 @@ def register_bot3_features(
             except discord.HTTPException as error:
                 logger.error("Could not fetch reroll channel (HTTP %s)", error.status)
                 await interaction.followup.send(
-                    "已完成重抽，但無法取得原頻道；請確認 Bot 權限。",
+                    "得主已更新，但無法取得原頻道；請確認 Bot 權限。",
                     ephemeral=True,
                 )
                 return
         if not isinstance(channel, (discord.TextChannel, discord.Thread)):
             await interaction.followup.send(
-                "已完成重抽，但原頻道目前無法使用。",
+                "得主已更新，但原頻道目前無法使用。",
                 ephemeral=True,
             )
             return
+
+        embed = discord.Embed(
+            title="🎉 抽獎結果（已重新抽出）",
+            description=giveaway_result_description(giveaway[1], winners),
+            color=discord.Color.gold(),
+        )
+        embed.set_footer(text=f"抽獎 ID：{giveaway_id}")
+        result_view = GiveawayResultView(giveaway_id)
+        original_updated = False
+        if giveaway[3] is not None:
+            try:
+                message = await channel.fetch_message(giveaway[3])
+                await message.edit(
+                    content="抽獎得主已重新抽出：",
+                    embed=embed,
+                    view=result_view,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+                original_updated = True
+            except discord.NotFound:
+                logger.warning(
+                    "Giveaway result message %s no longer exists",
+                    giveaway[3],
+                )
+            except discord.HTTPException as error:
+                logger.error(
+                    "Could not update giveaway result (HTTP %s)",
+                    error.status,
+                )
+
+        if original_updated and giveaway[3] is not None:
+            old_view = registered_giveaway_result_views.pop(giveaway_id, None)
+            if old_view is not None:
+                client.remove_view(old_view, message_id=giveaway[3])
+            client.add_view(result_view, message_id=giveaway[3])
+            registered_giveaway_result_views[giveaway_id] = result_view
+        else:
+            try:
+                result_message = await channel.send(
+                    content="抽獎得主已重新抽出：",
+                    embed=embed,
+                    view=result_view,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            except discord.HTTPException as error:
+                logger.error(
+                    "Could not publish reroll result (HTTP %s)",
+                    error.status,
+                )
+                await interaction.followup.send(
+                    "得主已更新，但結果訊息發布失敗；請確認 Bot 權限。",
+                    ephemeral=True,
+                )
+                return
+            old_view = registered_giveaway_result_views.pop(giveaway_id, None)
+            if old_view is not None and giveaway[3] is not None:
+                client.remove_view(old_view, message_id=giveaway[3])
+            client.add_view(result_view, message_id=result_message.id)
+            registered_giveaway_result_views[giveaway_id] = result_view
+            with closing(
+                sqlite3.connect(database_path, timeout=10)
+            ) as connection, connection:
+                connection.execute(
+                    "UPDATE giveaways SET message_id = ? WHERE giveaway_id = ?",
+                    (result_message.id, giveaway_id),
+                )
+
         winner_mentions = " ".join(f"<@{user_id}>" for user_id in winners)
         try:
             await channel.send(
@@ -1933,7 +2445,7 @@ def register_bot3_features(
         except discord.HTTPException as error:
             logger.error("Could not announce giveaway reroll (HTTP %s)", error.status)
             await interaction.followup.send(
-                "得主已更新，但公告失敗；請確認 Bot 有頻道發言權限。",
+                "得主已更新並顯示於抽獎結果訊息，但通知公告失敗。",
                 ephemeral=True,
             )
             return
@@ -2000,7 +2512,7 @@ def register_bot3_features(
             or bot_member.top_role <= role
         ):
             await interaction.response.send_message(
-                "Bot 3 需要「管理身分組」權限，且其最高身分組必須高於要指派的身分組。",
+                "機器人需要「管理身分組」權限，且其最高身分組必須高於要指派的身分組。",
                 ephemeral=True,
             )
             return
@@ -2015,7 +2527,7 @@ def register_bot3_features(
             or not channel_permissions.send_messages
         ):
             await interaction.response.send_message(
-                "Bot 3 需要該頻道的「查看頻道」和「傳送訊息」權限。",
+                "機器人需要該頻道的「查看頻道」和「傳送訊息」權限。",
                 ephemeral=True,
             )
             return
@@ -2226,24 +2738,16 @@ async def run_many(configured_bots: list[tuple[int, str]]) -> None:
 
 
 def run_all_bots() -> None:
-    configured_bots: list[tuple[int, str]] = []
-    for number in range(1, BOT_COUNT + 1):
-        logger = get_logger(number)
-        token = get_token(number)
-        if token is None:
-            logger.warning(
-                "Skipping %s: set DISCORD_TOKEN_%s in the project .env file",
-                bot_key(number),
-                number,
-            )
-            continue
-        configured_bots.append((number, token))
-
-    if not configured_bots:
-        print("錯誤：請在專案資料夾的 .env 設定至少一個機器人 Token。")
+    token = get_token(MAIN_BOT_NUMBER)
+    if token is None:
+        get_logger(MAIN_BOT_NUMBER).error(
+            "Set DISCORD_TOKEN_%s in the project .env file",
+            MAIN_BOT_NUMBER,
+        )
+        print("錯誤：請在專案資料夾的 .env 設定 DISCORD_TOKEN_4。")
         raise SystemExit(1)
 
-    asyncio.run(run_many(configured_bots))
+    asyncio.run(run_many([(MAIN_BOT_NUMBER, token)]))
 
 
 def run_single_bot(number: int) -> None:
@@ -2255,4 +2759,4 @@ def run_single_bot(number: int) -> None:
 
 
 if __name__ == "__main__":
-    run_single_bot(1)
+    run_single_bot(MAIN_BOT_NUMBER)
