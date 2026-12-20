@@ -116,8 +116,13 @@ def load_webhooks(number: int, logger: logging.Logger) -> dict[str, str]:
     if not path.exists() and number == 1:
         legacy_path = PROJECT_DIR / "webhook_config.json"
         if legacy_path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(legacy_path.read_text(encoding="utf-8"), encoding="utf-8")
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                legacy_content = legacy_path.read_text(encoding="utf-8")
+                json.loads(legacy_content)
+                path.write_text(legacy_content, encoding="utf-8")
+            except (OSError, json.JSONDecodeError) as error:
+                raise RuntimeError(f"無法遷移 {legacy_path}") from error
             logger.info("Migrated the existing webhook configuration to %s", path)
 
     if not path.exists():
@@ -261,6 +266,8 @@ def resolve_music_file(file_name: str) -> Path:
         music_file = (MUSIC_DIR / file_name).resolve(strict=True)
     except FileNotFoundError as error:
         raise ValueError("找不到這個音檔；請先上傳到 music 資料夾。") from error
+    except OSError as error:
+        raise ValueError("無法讀取指定的音檔；請確認檔案權限。") from error
 
     if music_root not in music_file.parents:
         raise ValueError("音檔必須位於 music 資料夾內。")
@@ -282,9 +289,14 @@ def resolve_music_file(file_name: str) -> Path:
 
 def validate_webhook_url(url: str) -> None:
     parsed = urlsplit(url)
+    try:
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("請提供有效的 Discord Webhook URL。") from error
     if (
         parsed.scheme != "https"
         or parsed.hostname not in {"discord.com", "discordapp.com"}
+        or port is not None
         or parsed.username is not None
         or parsed.password is not None
         or parsed.query
@@ -887,6 +899,13 @@ def create_bot(number: int) -> commands.Bot:
                     ephemeral=True,
                 )
                 return
+            except sqlite3.Error:
+                logger.exception("Could not create RPG character")
+                await interaction.response.send_message(
+                    "建立角色失敗，請稍後再試。",
+                    ephemeral=True,
+                )
+                return
             if already_has_character:
                 await interaction.response.send_message(
                     "你已經建立角色，請使用 `/rpg profile` 查看。",
@@ -913,17 +932,25 @@ def create_bot(number: int) -> commands.Bot:
                     ephemeral=True,
                 )
                 return
-            with closing(
-                sqlite3.connect(rpg_database_path(number), timeout=10)
-            ) as connection, connection:
-                character = connection.execute(
-                    """
-                    SELECT character_name, level, xp, gold
-                    FROM characters
-                    WHERE guild_id = ? AND user_id = ?
-                    """,
-                    (interaction.guild_id, interaction.user.id),
-                ).fetchone()
+            try:
+                with closing(
+                    sqlite3.connect(rpg_database_path(number), timeout=10)
+                ) as connection, connection:
+                    character = connection.execute(
+                        """
+                        SELECT character_name, level, xp, gold
+                        FROM characters
+                        WHERE guild_id = ? AND user_id = ?
+                        """,
+                        (interaction.guild_id, interaction.user.id),
+                    ).fetchone()
+            except sqlite3.Error:
+                logger.exception("Could not read RPG profile")
+                await interaction.response.send_message(
+                    "讀取角色資料失敗，請稍後再試。",
+                    ephemeral=True,
+                )
+                return
             if character is None:
                 await interaction.response.send_message(
                     "你還沒有角色，請先使用 `/rpg create`。",
@@ -954,52 +981,60 @@ def create_bot(number: int) -> commands.Bot:
             result: tuple[str, int, int, int, int] | None = None
             remaining_seconds = 0
             path = rpg_database_path(number)
-            with closing(
-                sqlite3.connect(path, timeout=10, isolation_level=None)
-            ) as connection:
-                connection.execute("BEGIN IMMEDIATE")
-                character = connection.execute(
-                    """
-                    SELECT character_name, level, xp, gold, next_adventure_at
-                    FROM characters
-                    WHERE guild_id = ? AND user_id = ?
-                    """,
-                    (interaction.guild_id, interaction.user.id),
-                ).fetchone()
-                if character is None:
-                    connection.rollback()
-                elif character[4] > now:
-                    remaining_seconds = max(
-                        1,
-                        math.ceil(character[4] - now),
-                    )
-                    connection.rollback()
-                else:
-                    name, level, xp, gold, _ = character
-                    xp_reward = random.randint(20, 40)
-                    gold_reward = random.randint(5, 20)
-                    xp += xp_reward
-                    old_level = level
-                    while xp >= level * 100:
-                        xp -= level * 100
-                        level += 1
-                    connection.execute(
+            try:
+                with closing(
+                    sqlite3.connect(path, timeout=10, isolation_level=None)
+                ) as connection:
+                    connection.execute("BEGIN IMMEDIATE")
+                    character = connection.execute(
                         """
-                        UPDATE characters
-                        SET level = ?, xp = ?, gold = ?, next_adventure_at = ?
+                        SELECT character_name, level, xp, gold, next_adventure_at
+                        FROM characters
                         WHERE guild_id = ? AND user_id = ?
                         """,
-                        (
-                            level,
-                            xp,
-                            gold + gold_reward,
-                            now + 3600,
-                            interaction.guild_id,
-                            interaction.user.id,
-                        ),
-                    )
-                    connection.commit()
-                    result = (name, xp_reward, gold_reward, level, old_level)
+                        (interaction.guild_id, interaction.user.id),
+                    ).fetchone()
+                    if character is None:
+                        connection.rollback()
+                    elif character[4] > now:
+                        remaining_seconds = max(
+                            1,
+                            math.ceil(character[4] - now),
+                        )
+                        connection.rollback()
+                    else:
+                        name, level, xp, gold, _ = character
+                        xp_reward = random.randint(20, 40)
+                        gold_reward = random.randint(5, 20)
+                        xp += xp_reward
+                        old_level = level
+                        while xp >= level * 100:
+                            xp -= level * 100
+                            level += 1
+                        connection.execute(
+                            """
+                            UPDATE characters
+                            SET level = ?, xp = ?, gold = ?, next_adventure_at = ?
+                            WHERE guild_id = ? AND user_id = ?
+                            """,
+                            (
+                                level,
+                                xp,
+                                gold + gold_reward,
+                                now + 3600,
+                                interaction.guild_id,
+                                interaction.user.id,
+                            ),
+                        )
+                        connection.commit()
+                        result = (name, xp_reward, gold_reward, level, old_level)
+            except sqlite3.Error:
+                logger.exception("Could not process RPG adventure")
+                await interaction.response.send_message(
+                    "冒險失敗，請稍後再試。",
+                    ephemeral=True,
+                )
+                return
 
             if result is None and remaining_seconds == 0:
                 await interaction.response.send_message(
@@ -1049,19 +1084,27 @@ def create_bot(number: int) -> commands.Bot:
                     ephemeral=True,
                 )
                 return
-            with closing(
-                sqlite3.connect(rpg_database_path(number), timeout=10)
-            ) as connection, connection:
-                rows = connection.execute(
-                    """
-                    SELECT character_name, level, xp, gold
-                    FROM characters
-                    WHERE guild_id = ?
-                    ORDER BY level DESC, xp DESC, gold DESC
-                    LIMIT 10
-                    """,
-                    (interaction.guild_id,),
-                ).fetchall()
+            try:
+                with closing(
+                    sqlite3.connect(rpg_database_path(number), timeout=10)
+                ) as connection, connection:
+                    rows = connection.execute(
+                        """
+                        SELECT character_name, level, xp, gold
+                        FROM characters
+                        WHERE guild_id = ?
+                        ORDER BY level DESC, xp DESC, gold DESC
+                        LIMIT 10
+                        """,
+                        (interaction.guild_id,),
+                    ).fetchall()
+            except sqlite3.Error:
+                logger.exception("Could not read RPG leaderboard")
+                await interaction.response.send_message(
+                    "讀取排行榜失敗，請稍後再試。",
+                    ephemeral=True,
+                )
+                return
             if not rows:
                 await interaction.response.send_message(
                     "目前還沒有冒險者，使用 `/rpg create` 建立角色吧！",
@@ -1184,7 +1227,11 @@ def create_bot(number: int) -> commands.Bot:
         error: app_commands.AppCommandError,
     ) -> None:
         if isinstance(error, app_commands.MissingPermissions):
-            message = "你需要「管理伺服器」權限才能使用這個指令。"
+            missing = ", ".join(error.missing_permissions)
+            if missing:
+                message = f"你缺少必要權限：{missing}"
+            else:
+                message = "你缺少必要權限才能使用這個指令。"
         else:
             logger.error("Slash command failed: %s", type(error).__name__)
             message = "指令執行失敗，請稍後再試。"
@@ -1204,7 +1251,16 @@ def create_bot(number: int) -> commands.Bot:
     @client.tree.command(name="say", description="讓機器人說一句話")
     @app_commands.describe(message="要說的內容")
     async def say(interaction: discord.Interaction, message: str) -> None:
-        await interaction.response.send_message(message)
+        if len(message) > 2000:
+            await interaction.response.send_message(
+                "訊息長度不可超過 2000 個字元。",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.send_message(
+            message,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     @client.tree.command(name="info", description="顯示機器人資訊")
     async def info(interaction: discord.Interaction) -> None:
@@ -1568,8 +1624,14 @@ def register_bot3_features(
             logger.error("Giveaway channel %s is unavailable", channel_id)
             return
 
-        winners = json.loads(winners_json)
-        winner_ids = [int(user_id) for user_id in winners]
+        try:
+            winners = json.loads(winners_json)
+            if not isinstance(winners, list):
+                raise ValueError
+            winner_ids = [int(user_id) for user_id in winners]
+        except (json.JSONDecodeError, TypeError, ValueError):
+            logger.exception("Invalid stored giveaway winners id=%s", giveaway_id)
+            return
         registered_view = registered_giveaway_views.pop(giveaway_id, None)
         if registered_view is not None and message_id is not None:
             client.remove_view(registered_view, message_id=message_id)
@@ -1779,6 +1841,12 @@ def register_bot3_features(
         if interaction.guild is None:
             await interaction.response.send_message(
                 "此指令只能在伺服器中使用。",
+                ephemeral=True,
+            )
+            return
+        if role.guild.id != interaction.guild.id or channel.guild.id != interaction.guild.id:
+            await interaction.response.send_message(
+                "身分組和頻道必須屬於目前的伺服器。",
                 ephemeral=True,
             )
             return
@@ -2032,13 +2100,21 @@ def register_bot3_features(
     @music_group.command(name="list", description="列出 music 資料夾中的音檔")
     async def music_list(interaction: discord.Interaction) -> None:
         MUSIC_DIR.mkdir(parents=True, exist_ok=True)
-        files = sorted(
-            path.name
-            for path in MUSIC_DIR.iterdir()
-            if path.is_file()
-            and path.suffix.lower()
-            in {".aac", ".flac", ".m4a", ".mp3", ".ogg", ".wav"}
-        )
+        try:
+            files = sorted(
+                path.name
+                for path in MUSIC_DIR.iterdir()
+                if path.is_file()
+                and path.suffix.lower()
+                in {".aac", ".flac", ".m4a", ".mp3", ".ogg", ".wav"}
+            )
+        except OSError as error:
+            logger.error("Could not list music directory: %s", type(error).__name__)
+            await interaction.response.send_message(
+                "無法讀取 music 資料夾，請確認主機檔案權限。",
+                ephemeral=True,
+            )
+            return
         if not files:
             message = "music 資料夾目前沒有支援的音檔。"
         else:
@@ -2136,7 +2212,7 @@ def register_bot3_features(
                 music_worker(interaction.guild.id, session, ffmpeg_path)
             )
 
-        position = len(session.queue) + (1 if session.current else 0)
+        position = len(session.queue)
         await interaction.followup.send(
             "已加入播放佇列"
             f"（第 {position} 首）：`{discord.utils.escape_markdown(music_file.name)}`",
