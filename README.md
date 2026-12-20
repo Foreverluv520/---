@@ -4,7 +4,7 @@
 
 - **Bot 1：伺服器管理** — 管理指令、反核爆偵測與警報。
 - **Bot 2：RPG 遊戲** — 角色、職業、裝備、PVE、地城與 PvP。
-- **Bot 3：社群功能** — 歡迎通知、抽獎和按鈕身分組。
+- **Bot 3：社群功能** — 歡迎通知、抽獎、自助身分組、客服工單與邀請統計。
 
 ## 1. 建立 Discord Applications
 
@@ -14,11 +14,12 @@
 
 1. 在 **Bot → Privileged Gateway Intents** 開啟 **Server Members Intent**。
 2. 在 **OAuth2 → URL Generator** 勾選 `bot` 和 `applications.commands` scopes。
-3. Bot 2、Bot 3 勾選 `View Channels` 和 `Send Messages`。
+3. Bot 2 勾選 `View Channels` 和 `Send Messages`。
 4. Bot 1 另外勾選 `Kick Members`、`Ban Members`、`Moderate Members`、`Manage Messages`、`Read Message History` 和 **View Audit Log**。
-5. Bot 3 另外勾選 `Manage Roles`。再用各 Application 的邀請連結把 Bot 加入伺服器。
+5. Bot 3 另外勾選 `Manage Roles`、`Manage Channels` 和 `Manage Server`。再用各 Application 的邀請連結把 Bot 加入伺服器。
 
 Bot 1 的反核爆功能需要 **View Audit Log** 才能辨認操作人；警報透過伺服器的 `/webhooklog` 設定送出。反核爆預設只通知，不會自動處罰或變更伺服器。
+Bot 3 的邀請統計需要 **Manage Server** 讀取邀請碼使用次數；工單需要 **Manage Channels** 建立與刪除私密頻道。
 
 每個 Bot 的斜線指令都會全域同步；首次同步可能需要等待最多一小時。
 
@@ -45,7 +46,7 @@ py main.py
 
 ## 3. 指令與功能
 
-所有 Bot 都有帶分類選單的 `/help`、`/ping`、`/say`、`/info` 和 `/webhooklog`。`/say` 需要「管理訊息」權限；Webhook 設定、測試和移除需要「管理伺服器」權限。每個 Bot 請分別設定自己的日誌 Webhook。
+所有 Bot 都有帶分類選單的 `/help`、`/ping`、`/status`、`/say`、`/info` 和 `/webhooklog`。`/status` 僅機器人擁有者可用，狀態會套用到該 Bot 所在的所有伺服器並在重啟後保留。`/say` 需要「管理訊息」權限；Webhook 設定、測試和移除需要「管理伺服器」權限。每個 Bot 請分別設定自己的日誌 Webhook。
 
 ### Bot 1：管理與反核爆
 
@@ -68,6 +69,9 @@ py main.py
 - `/giveaway create`：建立按鈕抽獎，時間到自動抽出得主；只有管理員可建立。抽獎 ID 顯示在抽獎訊息頁尾。
 - `/giveaway reroll giveaway_id:<抽獎 ID>`：重新抽出尚未中獎的參加者；只有管理員可使用。重抽會記錄歷屆得主，避免重複中獎。
 - `/rolebutton create`、`/rolebutton remove`：建立或移除自助身分組按鈕；需要「管理身分組」權限。含管理權限的角色不可設為自助領取。
+- `/ticket setup staff_role:<身分組> [category:<分類>]` 設定支援人員；`/ticket panel` 在目前頻道發布開單按鈕。每人同一時間只能有一張工單，工單是私密文字頻道，按下「關閉並刪除工單」後會刪除頻道。設定及發布需要「管理伺服器」權限，Bot 需要「管理頻道」權限。
+- `/invites check [member]` 查看邀請統計；`/invites leaderboard` 查看排行。管理員可用 `/invites bonus`、`/invites fake`、`/invites left`、`/invites regular` 設定額外邀請、假帳號、離開人數及一般邀請數，皆需要「管理伺服器」權限。
+- Bot 3 首次啟動時會以仍有效的邀請碼使用次數建立歷史基準，之後追蹤新邀請及已追蹤成員離開。Discord 無法提供已刪除／過期邀請碼的歷史使用數，也無法將 vanity invite 歸屬到特定成員；這些無法回溯的數字可用 `/invites regular` 手動設定。
 
 ## 4. 重啟後保留資料
 
@@ -76,6 +80,8 @@ py main.py
 - `data/bot2/rpg.sqlite3`：全域角色、背包、裝備與各伺服器 RPG 設定。
 - `data/bot3/welcome_config.json`：各伺服器的歡迎通知頻道。
 - `data/bot3/features.sqlite3`：抽獎參加名單、歷屆得主和按鈕身分組面板。
+- `data/bot3/community.sqlite3`：工單設定、邀請基準、邀請統計與成員邀請紀錄。
+- `data/bot1/presence_config.json`、`data/bot2/presence_config.json`、`data/bot3/presence_config.json`：各 Bot 的狀態設定。
 - `logs/bot1.log`、`logs/bot2.log`、`logs/bot3.log`：各 Bot 的執行日誌，並會輪替保留舊檔。
 
 資料存放於專案目錄；停止／重啟程序後會保留。刪除伺服器或重裝容器前請先備份。

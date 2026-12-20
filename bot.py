@@ -20,6 +20,7 @@ from discord.ext import commands
 from dotenv import load_dotenv
 
 from antinuke import initialize_antinuke_database, register_antinuke
+from community_features import register_community_features
 from rpg_features import initialize_rpg_database, register_rpg_features
 
 
@@ -53,6 +54,12 @@ ROLE_BUTTON_BLOCKED_PERMISSIONS = (
     "view_audit_log",
     "mention_everyone",
 )
+PRESENCE_STATUSES = {
+    "online": discord.Status.online,
+    "idle": discord.Status.idle,
+    "dnd": discord.Status.dnd,
+    "invisible": discord.Status.invisible,
+}
 
 
 def bot_key(number: int) -> str:
@@ -67,12 +74,20 @@ def welcome_config_path(number: int) -> Path:
     return DATA_DIR / bot_key(number) / "welcome_config.json"
 
 
+def presence_config_path(number: int) -> Path:
+    return DATA_DIR / bot_key(number) / "presence_config.json"
+
+
 def rpg_database_path(number: int) -> Path:
     return DATA_DIR / bot_key(number) / "rpg.sqlite3"
 
 
 def bot3_database_path() -> Path:
     return DATA_DIR / "bot3" / "features.sqlite3"
+
+
+def community_database_path() -> Path:
+    return DATA_DIR / "bot3" / "community.sqlite3"
 
 
 def select_reroll_winners(
@@ -192,12 +207,51 @@ def load_channel_config(number: int, logger: logging.Logger) -> dict[str, str]:
     return data
 
 
+def load_presence_config(number: int) -> dict[str, str | None]:
+    path = presence_config_path(number)
+    if not path.exists():
+        return {"status": "online", "activity": "/ping"}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(f"無法讀取 {path}") from error
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("status"), str)
+        or data["status"] not in PRESENCE_STATUSES
+        or (
+            data.get("activity") is not None
+            and not isinstance(data.get("activity"), str)
+        )
+        or (
+            isinstance(data.get("activity"), str)
+            and len(data["activity"]) > 128
+        )
+    ):
+        raise RuntimeError(f"{path} 格式錯誤")
+    return {
+        "status": data["status"],
+        "activity": data.get("activity"),
+    }
+
+
 def save_channel_config(number: int, channels: dict[str, str]) -> None:
     path = welcome_config_path(number)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = path.with_suffix(".tmp")
     temporary_path.write_text(
         json.dumps(channels, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    temporary_path.replace(path)
+
+
+def save_presence_config(number: int, settings: dict[str, str | None]) -> None:
+    path = presence_config_path(number)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = path.with_suffix(".tmp")
+    temporary_path.write_text(
+        json.dumps(settings, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     temporary_path.replace(path)
@@ -337,6 +391,7 @@ def get_token(number: int) -> str | None:
 def create_bot(number: int) -> commands.Bot:
     logger = get_logger(number)
     webhook_config = load_webhooks(number, logger)
+    presence_settings = load_presence_config(number)
     welcome_channels = (
         load_channel_config(number, logger) if number == 3 else {}
     )
@@ -352,17 +407,43 @@ def create_bot(number: int) -> commands.Bot:
 
     class ConfiguredBot(commands.Bot):
         async def setup_hook(self) -> None:
+            application = self.application
+            if application is not None and self.owner_id is None and not self.owner_ids:
+                if application.team is not None:
+                    self.owner_ids = {
+                        member.id
+                        for member in application.team.members
+                        if member.role
+                        in {
+                            discord.TeamMemberRole.admin,
+                            discord.TeamMemberRole.developer,
+                        }
+                    }
+                elif application.owner is not None:
+                    self.owner_id = application.owner.id
             await self.tree.sync()
             logger.info("Global slash commands synced; propagation may take up to an hour")
 
     client = ConfiguredBot(command_prefix="!", intents=intents)
+
+    class BotOwnerCheckFailure(app_commands.CheckFailure):
+        pass
+
+    async def bot_owner_only(interaction: discord.Interaction) -> bool:
+        if await client.is_owner(interaction.user):
+            return True
+        raise BotOwnerCheckFailure
 
     @client.event
     async def on_ready() -> None:
         if client.user is None:
             return
         logger.info("Logged in as %s (ID: %s)", client.user, client.user.id)
-        await client.change_presence(activity=discord.Game(name="/ping"))
+        activity_name = presence_settings["activity"]
+        await client.change_presence(
+            status=PRESENCE_STATUSES[presence_settings["status"] or "online"],
+            activity=discord.Game(name=activity_name) if activity_name else None,
+        )
 
     @client.event
     async def on_resumed() -> None:
@@ -974,6 +1055,8 @@ def create_bot(number: int) -> commands.Bot:
                 message = f"你缺少必要權限：{missing}"
             else:
                 message = "你缺少必要權限才能使用這個指令。"
+        elif isinstance(error, BotOwnerCheckFailure):
+            message = "只有機器人擁有者可以更改 Bot 狀態。"
         else:
             logger.error(
                 "Slash command failed: %s",
@@ -991,6 +1074,67 @@ def create_bot(number: int) -> commands.Bot:
     async def ping(interaction: discord.Interaction) -> None:
         await interaction.response.send_message(
             f"🏓 Pong！延遲：{round(client.latency * 1000)} ms",
+            ephemeral=True,
+        )
+
+    @client.tree.command(name="status", description="設定機器人的狀態與活動")
+    @app_commands.check(bot_owner_only)
+    @app_commands.choices(
+        visibility=[
+            app_commands.Choice(name="線上", value="online"),
+            app_commands.Choice(name="閒置", value="idle"),
+            app_commands.Choice(name="請勿打擾", value="dnd"),
+            app_commands.Choice(name="隱身", value="invisible"),
+        ]
+    )
+    @app_commands.describe(
+        visibility="機器人顯示的狀態",
+        activity="顯示的遊戲／活動文字；留空可清除",
+    )
+    async def set_status(
+        interaction: discord.Interaction,
+        visibility: app_commands.Choice[str],
+        activity: str | None = None,
+    ) -> None:
+        activity_name = activity.strip() if activity else ""
+        if len(activity_name) > 128:
+            await interaction.response.send_message(
+                "活動文字不可超過 128 個字元。",
+                ephemeral=True,
+            )
+            return
+
+        updated_settings: dict[str, str | None] = {
+            "status": visibility.value,
+            "activity": activity_name or None,
+        }
+        await interaction.response.defer(ephemeral=True)
+        try:
+            save_presence_config(number, updated_settings)
+        except OSError:
+            logger.exception("Could not save bot presence configuration")
+            await interaction.followup.send(
+                "狀態設定儲存失敗，請檢查機器人資料夾的寫入權限。",
+                ephemeral=True,
+            )
+            return
+
+        presence_settings.update(updated_settings)
+        await client.change_presence(
+            status=PRESENCE_STATUSES[visibility.value],
+            activity=(
+                discord.Game(name=activity_name)
+                if activity_name
+                else None
+            ),
+        )
+        logger.info(
+            "Presence updated status=%s activity=%s",
+            visibility.value,
+            activity_name or None,
+        )
+        await interaction.followup.send(
+            "機器人狀態已更新，並會在重新連線後保留。",
             ephemeral=True,
         )
 
@@ -1039,6 +1183,7 @@ def create_bot(number: int) -> commands.Bot:
                 "`/help` 查看本選單\n"
                 "`/ping` 查看連線延遲\n"
                 "`/info` 查看機器人資訊\n"
+                "`/status` 設定 Bot 狀態（僅機器人擁有者）\n"
                 "`/say` 以機器人身分傳訊息（需管理訊息權限）\n"
                 "`/webhooklog` 設定、測試或移除日誌 Webhook（需管理伺服器）",
             )
@@ -1066,7 +1211,10 @@ def create_bot(number: int) -> commands.Bot:
                 "社群功能",
                 "`/welcome set` 設定通知頻道；`/welcome remove` 停用\n"
                 "`/giveaway create` 建立抽獎；`/giveaway reroll` 重抽\n"
-                "`/rolebutton create` 建立身分組按鈕；`/rolebutton remove` 移除",
+                "`/rolebutton create` 建立身分組按鈕；`/rolebutton remove` 移除\n"
+                "`/ticket setup` 設定工單；`/ticket panel` 發布開單面板\n"
+                "`/invites check` 查詢；`/invites leaderboard` 排行\n"
+                "管理員可用 `/invites bonus|fake|left|regular` 調整統計",
             )
 
         class HelpCategorySelect(discord.ui.Select):
@@ -1123,6 +1271,11 @@ def create_bot(number: int) -> commands.Bot:
             logger=logger,
             send_log=send_log,
             make_log_embed=make_log_embed,
+        )
+        register_community_features(
+            client=client,
+            database_path=community_database_path(),
+            logger=logger,
         )
     if number == 1:
         register_antinuke(
