@@ -45,7 +45,7 @@ py main.py
 
 ## 3. 指令與功能
 
-所有 Bot 都有 `/help`、`/ping`、`/say`、`/info` 和 `/webhooklog`。Webhook 設定、測試和移除只允許有「管理伺服器」權限的成員使用。每個 Bot 請分別設定自己的日誌 Webhook。
+所有 Bot 都有帶分類選單的 `/help`、`/ping`、`/say`、`/info` 和 `/webhooklog`。`/say` 需要「管理訊息」權限；Webhook 設定、測試和移除需要「管理伺服器」權限。每個 Bot 請分別設定自己的日誌 Webhook。
 
 ### Bot 1：管理與反核爆
 

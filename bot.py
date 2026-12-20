@@ -252,30 +252,47 @@ def initialize_bot3_database() -> None:
             )
             """
         )
-        completed_giveaways = connection.execute(
+        connection.execute(
             """
-            SELECT giveaway_id, winners_json
-            FROM giveaways
-            WHERE status = 'completed'
+            CREATE INDEX IF NOT EXISTS idx_giveaways_due
+            ON giveaways (ends_at)
+            WHERE status = 'active'
             """
-        ).fetchall()
-        for giveaway_id, winners_json in completed_giveaways:
-            try:
-                winners = [int(user_id) for user_id in json.loads(winners_json)]
-            except (json.JSONDecodeError, TypeError, ValueError):
-                logging.getLogger("discord_bot.bot3").warning(
-                    "Invalid stored giveaway winners id=%s",
-                    giveaway_id,
-                )
-                continue
-            connection.executemany(
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_giveaways_unannounced
+            ON giveaways (giveaway_id)
+            WHERE status = 'completed' AND announced_at IS NULL
+            """
+        )
+        schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if schema_version < 1:
+            completed_giveaways = connection.execute(
                 """
-                INSERT OR IGNORE INTO giveaway_winner_history (
-                    giveaway_id, user_id
-                ) VALUES (?, ?)
+                SELECT giveaway_id, winners_json
+                FROM giveaways
+                WHERE status = 'completed'
                 """,
-                [(giveaway_id, user_id) for user_id in winners],
-            )
+            ).fetchall()
+            for giveaway_id, winners_json in completed_giveaways:
+                try:
+                    winners = [int(user_id) for user_id in json.loads(winners_json)]
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    logging.getLogger("discord_bot.bot3").warning(
+                        "Invalid stored giveaway winners id=%s",
+                        giveaway_id,
+                    )
+                    continue
+                connection.executemany(
+                    """
+                    INSERT OR IGNORE INTO giveaway_winner_history (
+                        giveaway_id, user_id
+                    ) VALUES (?, ?)
+                    """,
+                    [(giveaway_id, user_id) for user_id in winners],
+                )
+            connection.execute("PRAGMA user_version = 1")
 
 
 def is_self_assignable_role(role: discord.Role) -> bool:
@@ -357,6 +374,7 @@ def create_bot(number: int) -> commands.Bot:
             return False
 
         try:
+            validate_webhook_url(url)
             webhook = discord.Webhook.from_url(url, client=client)
             await webhook.send(
                 embed=embed,
@@ -507,18 +525,19 @@ def create_bot(number: int) -> commands.Bot:
                 )
                 return
 
+            await interaction.response.defer(ephemeral=True)
             webhook = discord.Webhook.from_url(url, client=client)
             try:
                 webhook_info = await webhook.fetch()
             except discord.HTTPException:
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     "無法驗證這個 Webhook。請確認網址正確，且 Webhook 仍有效。",
                     ephemeral=True,
                 )
                 return
 
             if webhook_info.guild_id != interaction.guild.id:
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     "這個 Webhook 不屬於目前的伺服器。",
                     ephemeral=True,
                 )
@@ -530,7 +549,7 @@ def create_bot(number: int) -> commands.Bot:
                 save_webhooks(number, updated_config)
             except OSError:
                 logger.exception("Failed to save webhook configuration")
-                await interaction.response.send_message(
+                await interaction.followup.send(
                     "儲存設定失敗，請檢查機器人資料夾的寫入權限。",
                     ephemeral=True,
                 )
@@ -539,7 +558,7 @@ def create_bot(number: int) -> commands.Bot:
             webhook_config.clear()
             webhook_config.update(updated_config)
             logger.info("Saved webhook configuration for guild %s", interaction.guild.id)
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "已設定此伺服器的日誌 Webhook。網址已儲存在本機設定檔中。",
                 ephemeral=True,
             )
@@ -956,7 +975,11 @@ def create_bot(number: int) -> commands.Bot:
             else:
                 message = "你缺少必要權限才能使用這個指令。"
         else:
-            logger.error("Slash command failed: %s", type(error).__name__)
+            logger.error(
+                "Slash command failed: %s",
+                type(error).__name__,
+                exc_info=(type(error), error, error.__traceback__),
+            )
             message = "指令執行失敗，請稍後再試。"
 
         if interaction.response.is_done():
@@ -972,6 +995,8 @@ def create_bot(number: int) -> commands.Bot:
         )
 
     @client.tree.command(name="say", description="讓機器人說一句話")
+    @app_commands.default_permissions(manage_messages=True)
+    @app_commands.checks.has_permissions(manage_messages=True)
     @app_commands.describe(message="要說的內容")
     async def say(interaction: discord.Interaction, message: str) -> None:
         if len(message) > 2000:
@@ -1008,42 +1033,89 @@ def create_bot(number: int) -> commands.Bot:
 
     @client.tree.command(name="help", description="查看此機器人的指令")
     async def help_command(interaction: discord.Interaction) -> None:
-        role_help = {
-            1: (
-                "**管理**\n"
+        categories = {
+            "common": (
+                "常用指令",
+                "`/help` 查看本選單\n"
+                "`/ping` 查看連線延遲\n"
+                "`/info` 查看機器人資訊\n"
+                "`/say` 以機器人身分傳訊息（需管理訊息權限）\n"
+                "`/webhooklog` 設定、測試或移除日誌 Webhook（需管理伺服器）",
+            )
+        }
+        if number == 1:
+            categories["moderation"] = (
+                "管理與防護",
                 "`/mod kick` 踢出成員\n"
                 "`/mod ban` 封鎖成員\n"
                 "`/mod timeout` 暫時限制成員\n"
                 "`/mod purge` 清除訊息\n"
-                "`/admin` 設定反核爆偵測（管理伺服器）"
-            ),
-            2: (
-                "**RPG**\n"
-                "`/rpg` 開啟角色、探索、地城、PvP、裝備與轉職選單\n"
-                "`/admin`（管理伺服器）調整 RPG 規則與玩家數值"
-            ),
-            3: (
-                "**歡迎通知**\n"
-                "`/welcome set` 設定通知頻道；`/welcome remove` 停用\n\n"
-                "**抽獎**\n"
-                "`/giveaway create` 建立；`/giveaway reroll` 重新抽出新得主\n\n"
-                "**按鈕身分組**\n"
-                "`/rolebutton create` 建立面板；`/rolebutton remove` 移除"
-            ),
-        }[number]
+                "`/admin` 設定反核爆偵測（需管理伺服器）",
+            )
+        elif number == 2:
+            categories["rpg"] = (
+                "RPG 遊戲",
+                "`/rpg` 開啟角色、探索、地城、PvP、裝備與轉職選單。",
+            )
+            categories["rpg_admin"] = (
+                "RPG 管理",
+                "`/admin` 調整 RPG 規則與玩家數值（需管理伺服器）。",
+            )
+        else:
+            categories["community"] = (
+                "社群功能",
+                "`/welcome set` 設定通知頻道；`/welcome remove` 停用\n"
+                "`/giveaway create` 建立抽獎；`/giveaway reroll` 重抽\n"
+                "`/rolebutton create` 建立身分組按鈕；`/rolebutton remove` 移除",
+            )
+
+        class HelpCategorySelect(discord.ui.Select):
+            def __init__(self) -> None:
+                options = [
+                    discord.SelectOption(label=title, value=key)
+                    for key, (title, _) in categories.items()
+                ]
+                super().__init__(
+                    placeholder="選擇指令分類",
+                    min_values=1,
+                    max_values=1,
+                    options=options,
+                )
+
+            async def callback(self, select_interaction: discord.Interaction) -> None:
+                title, description = categories[self.values[0]]
+                embed = discord.Embed(
+                    title=f"{bot_key(number).upper()}｜{title}",
+                    description=description,
+                    color=discord.Color.blurple(),
+                )
+                await select_interaction.response.edit_message(
+                    embed=embed,
+                    view=self.view,
+                )
+
+        class HelpMenu(discord.ui.View):
+            def __init__(self) -> None:
+                super().__init__(timeout=180)
+                self.add_item(HelpCategorySelect())
+
+            async def on_timeout(self) -> None:
+                try:
+                    await interaction.edit_original_response(view=None)
+                except discord.HTTPException:
+                    logger.debug("Could not remove expired help menu")
+
+        first_title, first_description = next(iter(categories.values()))
         embed = discord.Embed(
-            title=f"{bot_key(number).upper()} 指令說明",
-            description=(
-                f"{role_help}\n\n"
-                "**共用指令**\n"
-                "`/ping` 測試延遲\n"
-                "`/info` 機器人資訊\n"
-                "`/say` 傳送訊息\n"
-                "`/webhooklog` 設定、測試或移除日誌 Webhook"
-            ),
+            title=f"{bot_key(number).upper()}｜{first_title}",
+            description=first_description,
             color=discord.Color.blurple(),
         )
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.response.send_message(
+            embed=embed,
+            view=HelpMenu(),
+            ephemeral=True,
+        )
 
     if number == 3:
         register_bot3_features(
@@ -1087,6 +1159,7 @@ def register_bot3_features(
             )
             return
 
+        await interaction.response.defer(ephemeral=True)
         outcome = "not_found"
         try:
             with closing(
@@ -1119,7 +1192,7 @@ def register_bot3_features(
                 connection.commit()
         except sqlite3.Error:
             logger.exception("Could not save giveaway entry")
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "報名失敗，請稍後再試。",
                 ephemeral=True,
             )
@@ -1131,7 +1204,7 @@ def register_bot3_features(
             "joined": "已成功參加抽獎！",
             "already_joined": "你已經參加過這個抽獎。",
         }
-        await interaction.response.send_message(
+        await interaction.followup.send(
             messages[outcome],
             ephemeral=True,
         )
@@ -1182,6 +1255,7 @@ def register_bot3_features(
             )
             return
 
+        await interaction.response.defer(ephemeral=True)
         try:
             if role in member.roles:
                 await member.remove_roles(role, reason="Self-service role button")
@@ -1193,13 +1267,13 @@ def register_bot3_features(
                 action = "領取"
         except discord.HTTPException as error:
             logger.error("Role button action failed (HTTP %s)", error.status)
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "身分組更新失敗，請確認機器人權限與身分組順位。",
                 ephemeral=True,
             )
             return
 
-        await interaction.response.send_message(result, ephemeral=True)
+        await interaction.followup.send(result, ephemeral=True)
         await send_log(
             guild.id,
             make_log_embed(
@@ -1366,10 +1440,6 @@ def register_bot3_features(
         except (json.JSONDecodeError, TypeError, ValueError):
             logger.exception("Invalid stored giveaway winners id=%s", giveaway_id)
             return
-        registered_view = registered_giveaway_views.pop(giveaway_id, None)
-        if registered_view is not None and message_id is not None:
-            client.remove_view(registered_view, message_id=message_id)
-
         if message_id is not None:
             try:
                 message = await channel.fetch_message(message_id)
@@ -1379,6 +1449,10 @@ def register_bot3_features(
             except discord.HTTPException as error:
                 logger.error("Could not update giveaway message (HTTP %s)", error.status)
                 return
+
+        registered_view = registered_giveaway_views.pop(giveaway_id, None)
+        if registered_view is not None and message_id is not None:
+            client.remove_view(registered_view, message_id=message_id)
 
         if winner_ids:
             winner_text = " ".join(f"<@{user_id}>" for user_id in winner_ids)
@@ -1532,13 +1606,39 @@ def register_bot3_features(
             )
             return
 
-        with closing(
-            sqlite3.connect(database_path, timeout=10)
-        ) as connection, connection:
-            connection.execute(
-                "UPDATE giveaways SET message_id = ? WHERE giveaway_id = ?",
-                (message.id, giveaway_id),
+        try:
+            with closing(
+                sqlite3.connect(database_path, timeout=10)
+            ) as connection, connection:
+                connection.execute(
+                    "UPDATE giveaways SET message_id = ? WHERE giveaway_id = ?",
+                    (message.id, giveaway_id),
+                )
+        except sqlite3.Error:
+            logger.exception(
+                "Could not save published giveaway message id=%s",
+                giveaway_id,
             )
+            try:
+                await message.edit(view=None)
+            except discord.HTTPException:
+                logger.exception("Could not disable unrecorded giveaway message")
+            try:
+                with closing(
+                    sqlite3.connect(database_path, timeout=10)
+                ) as connection, connection:
+                    connection.execute(
+                        "UPDATE giveaways SET status = 'failed' WHERE giveaway_id = ?",
+                        (giveaway_id,),
+                    )
+            except sqlite3.Error:
+                logger.exception("Could not mark unrecorded giveaway as failed")
+            await interaction.followup.send(
+                "抽獎訊息已發出，但資料儲存失敗；已嘗試停用按鈕，請檢查機器人日誌。",
+                ephemeral=True,
+            )
+            return
+
         client.add_view(view, message_id=message.id)
         registered_giveaway_views[giveaway_id] = view
         logger.info(
@@ -1842,36 +1942,32 @@ def register_bot3_features(
             )
             return
 
-        with closing(
-            sqlite3.connect(database_path, timeout=10)
-        ) as connection, connection:
-            panel = connection.execute(
-                """
-                SELECT channel_id
-                FROM role_panels
-                WHERE message_id = ? AND guild_id = ?
-                """,
-                (panel_id, interaction.guild.id),
-            ).fetchone()
+        await interaction.response.defer(ephemeral=True)
+        try:
+            with closing(
+                sqlite3.connect(database_path, timeout=10)
+            ) as connection, connection:
+                panel = connection.execute(
+                    """
+                    SELECT channel_id
+                    FROM role_panels
+                    WHERE message_id = ? AND guild_id = ?
+                    """,
+                    (panel_id, interaction.guild.id),
+                ).fetchone()
+        except sqlite3.Error:
+            logger.exception("Could not read role button panel")
+            await interaction.followup.send(
+                "讀取按鈕設定失敗，請稍後再試。",
+                ephemeral=True,
+            )
+            return
         if panel is None:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "找不到這個伺服器的身分組按鈕設定。",
                 ephemeral=True,
             )
             return
-
-        await interaction.response.defer(ephemeral=True)
-        with closing(
-            sqlite3.connect(database_path, timeout=10)
-        ) as connection, connection:
-            connection.execute(
-                "DELETE FROM role_panels WHERE message_id = ?",
-                (panel_id,),
-            )
-
-        registered_view = registered_role_views.pop(panel_id, None)
-        if registered_view is not None:
-            client.remove_view(registered_view, message_id=panel_id)
 
         channel = interaction.guild.get_channel(panel[0])
         if channel is None:
@@ -1880,7 +1976,7 @@ def register_bot3_features(
             except discord.HTTPException as error:
                 logger.error("Could not fetch role button channel (HTTP %s)", error.status)
                 await interaction.followup.send(
-                    "設定已移除，但 Bot 無法編輯舊按鈕訊息；請手動刪除。",
+                    "無法取得原頻道，設定未變更；請確認 Bot 權限後重試。",
                     ephemeral=True,
                 )
                 return
@@ -1894,17 +1990,40 @@ def register_bot3_features(
             except discord.HTTPException as error:
                 logger.error("Could not remove role button message (HTTP %s)", error.status)
                 await interaction.followup.send(
-                    "設定已移除，但按鈕訊息無法編輯；請手動刪除舊訊息。",
+                    "無法停用按鈕訊息，設定未變更；請確認 Bot 權限後重試。",
                     ephemeral=True,
                 )
                 return
         else:
             logger.error("Role button channel %s is unavailable", panel[0])
             await interaction.followup.send(
-                "設定已移除，但原頻道無法存取；請手動刪除舊按鈕訊息。",
+                "原頻道無法存取，設定未變更；請確認 Bot 權限後重試。",
                 ephemeral=True,
             )
             return
+
+        try:
+            with closing(
+                sqlite3.connect(database_path, timeout=10)
+            ) as connection, connection:
+                connection.execute(
+                    "DELETE FROM role_panels WHERE message_id = ?",
+                    (panel_id,),
+                )
+        except sqlite3.Error:
+            logger.exception("Could not delete role button panel")
+            registered_view = registered_role_views.pop(panel_id, None)
+            if registered_view is not None:
+                client.remove_view(registered_view, message_id=panel_id)
+            await interaction.followup.send(
+                "按鈕已停用，但設定資料未能刪除；請稍後重試。",
+                ephemeral=True,
+            )
+            return
+
+        registered_view = registered_role_views.pop(panel_id, None)
+        if registered_view is not None:
+            client.remove_view(registered_view, message_id=panel_id)
 
         logger.info(
             "Removed role button guild=%s message=%s",
