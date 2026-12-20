@@ -1,22 +1,24 @@
 # Discord 機器人（3 個 Bot）
 
-`main.py` 會在同一個程序中啟動最多 3 個獨立 Discord Bot。每個 Bot 使用自己的 Discord Application Token、Webhook 設定檔與日誌檔。未設定 Token 的 Bot 會記錄警告並略過；至少要設定一個 Token。
+`main.py` 會在同一個程序中啟動最多 3 個獨立 Discord Bot。各 Bot 使用自己的 Token、Webhook 設定和日誌；未設定 Token 的 Bot 會略過，至少需設定一個 Token。
 
-- **Bot 1：伺服器管理** — 踢出、封鎖、Timeout、清除訊息。
-- **Bot 2：RPG 遊戲** — 建立角色、冒險、等級／金幣與排行榜。
-- **Bot 3：歡迎通知** — 在指定頻道通知成員加入／離開。
+- **Bot 1：伺服器管理** — 管理指令、反核爆偵測與警報。
+- **Bot 2：RPG 遊戲** — 角色、職業、裝備、PVE、地城與 PvP。
+- **Bot 3：社群功能** — 歡迎通知、抽獎和按鈕身分組。
 
 ## 1. 建立 Discord Applications
 
-為每個 Bot 分別建立一個 Application，並在各自的 **Bot** 頁面建立 Bot、取得 Token。
+為每個 Bot 建立一個 Application，並在各自的 **Bot** 頁面建立 Bot、取得 Token。
 
 每個 Application 都要：
 
 1. 在 **Bot → Privileged Gateway Intents** 開啟 **Server Members Intent**。
 2. 在 **OAuth2 → URL Generator** 勾選 `bot` 和 `applications.commands` scopes。
-3. Bot 2、Bot 3 的 Bot Permissions 勾選 `View Channels` 和 `Send Messages`。
-4. Bot 1 另外勾選 `Kick Members`、`Ban Members`、`Moderate Members`、`Manage Messages` 和 `Read Message History`。
-5. Bot 3 另外勾選 `Manage Roles`、`Connect` 和 `Speak`。再用各 Application 的邀請連結把 Bot 加入伺服器。
+3. Bot 2、Bot 3 勾選 `View Channels` 和 `Send Messages`。
+4. Bot 1 另外勾選 `Kick Members`、`Ban Members`、`Moderate Members`、`Manage Messages`、`Read Message History` 和 **View Audit Log**。
+5. Bot 3 另外勾選 `Manage Roles`。再用各 Application 的邀請連結把 Bot 加入伺服器。
+
+Bot 1 的反核爆功能需要 **View Audit Log** 才能辨認操作人；警報透過伺服器的 `/webhooklog` 設定送出。反核爆預設只通知，不會自動處罰或變更伺服器。
 
 每個 Bot 的斜線指令都會全域同步；首次同步可能需要等待最多一小時。
 
@@ -30,12 +32,9 @@ DISCORD_TOKEN_2=REPLACE_WITH_DISCORD_BOT_TOKEN
 DISCORD_TOKEN_3=REPLACE_WITH_DISCORD_BOT_TOKEN
 ```
 
-若現有 `.env` 使用 `DISCORD_TOKEN`，程式會把它當作第一個 Bot 的 Token；新增 `DISCORD_TOKEN_2` 和 `DISCORD_TOKEN_3` 即可。未設定的 Bot 會略過並在主控台及 `logs/botN.log` 記錄原因。不要把 Token 貼到聊天或提交到 GitHub。
-
-本機安裝與啟動：
+若現有 `.env` 使用 `DISCORD_TOKEN`，程式會把它當作 Bot 1 的 Token。不要把 Token 貼到聊天或提交到 GitHub。
 
 ```powershell
-cd "C:\Users\luvfo\OneDrive\Desktop\花千月"
 py -m venv .venv
 .venv\Scripts\Activate.ps1
 py -m pip install -r requirements.txt
@@ -44,72 +43,42 @@ py main.py
 
 不要用 `.env.example` 覆蓋已有的 `.env`；把缺少的 Token 設定加到現有檔案即可。
 
-## 3. 指令與 Webhook
+## 3. 指令與功能
 
-所有 Bot 都有以下指令：
+所有 Bot 都有 `/help`、`/ping`、`/say`、`/info` 和 `/webhooklog`。Webhook 設定、測試和移除只允許有「管理伺服器」權限的成員使用。每個 Bot 請分別設定自己的日誌 Webhook。
 
-- `/help`：查看該 Bot 的指令。
-- `/ping`
-- `/say message:你好`
-- `/info`
-- `/webhooklog set`：以私密表單設定該 Bot 的 Webhook
-- `/webhooklog test`：測試該 Bot 的 Webhook
-- `/webhooklog remove`：移除該 Bot 的 Webhook
+### Bot 1：管理與反核爆
 
-請對每個 Bot 分別執行 `/webhooklog set`，並為它們設定不同的 Webhook。指令只允許有「管理伺服器」權限的成員使用。日誌會記錄成員加入／離開、訊息編輯／刪除及 Bot 1 的管理操作，不會記錄訊息內容。
+- `/mod kick`、`/mod ban`、`/mod timeout`、`/mod purge`：各自需要相應的伺服器權限；Bot 身分組順位也必須高於管理對象。
+- `/admin`：管理員面板，可調整反核爆警報門檻或暫停偵測。只有具備「管理伺服器」權限的成員可使用。
+- 預設門檻為 10 秒內 3 次高風險操作，包含建立／刪除頻道或身分組、修改頻道／身分組權限、批量調整成員身分組、封鎖／踢出成員。觸發時只記錄並透過 Webhook 通知，不會自動處罰。
 
-**Bot 1 管理指令**（各指令需要相應的伺服器權限）：
+### Bot 2：RPG
 
-- `/mod kick`：踢出成員。
-- `/mod ban`：封鎖成員。
-- `/mod timeout`：暫時限制成員，最長 28 天。
-- `/mod purge`：清除指定頻道最近 1–100 則訊息。
+- `/rpg`：玩家互動面板，以選單使用角色、探索、地城、PvP、裝備、附魔、轉職和排行榜；每個 Discord 帳號只有一個跨伺服器共用角色。
+- `/admin`：只有具備「管理伺服器」權限的成員可使用；可調整該伺服器的經驗／金幣倍率、怪物等級，以及成員的 RPG 等級、經驗和金幣。
+- 有 10 種職業，角色最高 100 級。升級需求每級增加 10：1 級需要 100、2 級需要 110，依此類推；100 級封頂。
+- 每 10 級開放一次轉職（10、20…100），可從 10 種職業中選擇轉職方向。13 個裝備部位各有 10 階裝備，可透過探索與地城取得；50 級開放附魔，最高 +10。
+- PVE 探索每小時可進行一次；五關地城每 4 小時可挑戰一次。PvP 為玩家自行發起、對方接受後才開始的 1v1 挑戰。
+- 從舊版升級時，若同一玩家在多個伺服器有角色，會將轉換後等級最高的角色作為共用角色；舊資料表會保留。
 
-Bot 1 的伺服器身分組順位也必須高於要管理的成員；清訊息功能還需要該頻道的查看及管理訊息權限。
+### Bot 3：歡迎、抽獎與身分組
 
-**Bot 2 RPG 指令**（每個伺服器各自保存角色）：
-
-- `/rpg create name:<角色名稱>`
-- `/rpg profile`
-- `/rpg adventure`：每小時可冒險一次，獲得經驗值與金幣；升級所需經驗會隨等級增加。
-- `/rpg leaderboard`
-
-**Bot 3 歡迎通知指令**：
-
-- `/welcome set channel:<文字頻道>`：設定加入／離開通知頻道。
-- `/welcome remove`：停用通知。
-
-設定時 Bot 3 需要在目標頻道具備「查看頻道」和「傳送訊息」權限。
-
-**Bot 3 抽獎指令**：
-
-- `/giveaway create prize:<獎品> duration_minutes:<分鐘> winners:<人數>`：發佈按鈕抽獎，時間到自動抽出中獎者。時間範圍為 1–10080 分鐘，中獎人數為 1–20 人；只有具備「管理伺服器」權限的成員可建立。
-
-**Bot 3 按鈕身分組指令**：
-
-- `/rolebutton create role:<身分組> label:<按鈕文字> channel:<頻道>`：發佈可領取／再次點擊移除的身分組按鈕。
-- `/rolebutton remove message_id:<訊息ID>`：移除該按鈕設定。
-
-為避免自助領取管理權限，含管理員、管理伺服器、管理身分組、踢人、封鎖等權限的身分組不能建立按鈕。Bot 3 的身分組順位須高於可領取的身分組。
-
-**Bot 3 本機音樂指令**：
-
-- `/music list`：列出已上傳音檔。
-- `/music play file_name:<檔名>`：播放音檔。
-- `/music queue`、`/music skip`、`/music stop`：查看佇列、跳過或停止播放。
-
-音檔需放在專案的 `music` 資料夾，支援 AAC、FLAC、M4A、MP3、OGG、WAV，單檔最多 100 MB。只支援本機且有權使用的音檔，不會擷取 Spotify／YouTube 音訊。播放需要主機安裝 FFmpeg，Bot 3 還需要 Connect／Speak 權限；若主機尚未安裝 FFmpeg，`/music play` 會提示無法播放。
+- `/welcome set`、`/welcome remove`：設定或停用成員加入／離開通知；需要「管理伺服器」權限。
+- `/giveaway create`：建立按鈕抽獎，時間到自動抽出得主；只有管理員可建立。抽獎 ID 顯示在抽獎訊息頁尾。
+- `/giveaway reroll giveaway_id:<抽獎 ID>`：重新抽出尚未中獎的參加者；只有管理員可使用。重抽會記錄歷屆得主，避免重複中獎。
+- `/rolebutton create`、`/rolebutton remove`：建立或移除自助身分組按鈕；需要「管理身分組」權限。含管理權限的角色不可設為自助領取。
 
 ## 4. 重啟後保留資料
 
 - `data/bot1/webhook_config.json`、`data/bot2/webhook_config.json`、`data/bot3/webhook_config.json`：各 Bot 的 Webhook 設定。
-- `data/bot2/rpg.sqlite3`：RPG 角色、等級、經驗值、金幣與冒險冷卻時間。
+- `data/bot1/antinuke.sqlite3`：反核爆設定。
+- `data/bot2/rpg.sqlite3`：全域角色、背包、裝備與各伺服器 RPG 設定。
 - `data/bot3/welcome_config.json`：各伺服器的歡迎通知頻道。
-- `data/bot3/features.sqlite3`：抽獎參加名單、按鈕身分組面板。
+- `data/bot3/features.sqlite3`：抽獎參加名單、歷屆得主和按鈕身分組面板。
 - `logs/bot1.log`、`logs/bot2.log`、`logs/bot3.log`：各 Bot 的執行日誌，並會輪替保留舊檔。
-- `music/`：上傳的本機音檔；不建議提交到 Git。
 
-這些資料寫在專案目錄的伺服器磁碟上，停止／重啟程序後會保留；刪除伺服器或重裝容器前請先備份。積分或其他使用者資料功能目前尚未加入。
+資料存放於專案目錄；停止／重啟程序後會保留。刪除伺服器或重裝容器前請先備份。
 
 ## 5. Pterodactyl 設定
 
@@ -120,8 +89,4 @@ APP PY FILE=花千月/main.py
 REQUIREMENTS FILE=花千月/requirements.txt
 ```
 
-只用 `main.py` 啟動全部 Bot。`bot1.py`、`bot2.py`、`bot3.py` 可單獨測試，但不要同時用它們和 `main.py` 啟動同一個 Bot。
-
-不要把 `.env`、Webhook URL 或 Token 提交到 GitHub。若 Webhook URL 外洩，請在 Discord 刪除並重新建立該 Webhook。
-
-Pterodactyl 會從 `requirements.txt` 安裝 Discord voice 套件；這不會安裝 FFmpeg 執行檔。若要啟用語音播放，請由主機管理員將 FFmpeg 加入容器映像檔後重啟伺服器。
+只用 `main.py` 啟動全部 Bot。`bot1.py`、`bot2.py`、`bot3.py` 可單獨測試，但不要同時用它們和 `main.py` 啟動同一個 Bot。不要把 `.env`、Webhook URL 或 Token 提交到 GitHub。

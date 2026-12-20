@@ -3,7 +3,6 @@ webhook_config.json
 webhook_config.tmp
 data/
 logs/
-music/
 *.log
 __pycache__/
 *.py[cod]
