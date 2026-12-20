@@ -89,6 +89,25 @@ def select_reroll_winners(
     )
 
 
+def parse_snowflake(value: str) -> int | None:
+    if not value.isascii() or not value.isdecimal() or len(value) > 19:
+        return None
+    snowflake = int(value)
+    if not 0 < snowflake <= 2**63 - 1:
+        return None
+    return snowflake
+
+
+def message_edit_has_changed(
+    before: discord.Message,
+    after: discord.Message,
+) -> bool:
+    return (
+        before.content != after.content
+        or before.edited_at != after.edited_at
+    )
+
+
 def get_logger(number: int) -> logging.Logger:
     key = bot_key(number)
     logger = logging.getLogger(f"discord_bot.{key}")
@@ -446,7 +465,7 @@ def create_bot(number: int) -> commands.Bot:
         if (
             before.guild is None
             or before.author.bot
-            or before.content == after.content
+            or not message_edit_has_changed(before, after)
         ):
             return
         await send_log(
@@ -1815,14 +1834,14 @@ def register_bot3_features(
         interaction: discord.Interaction,
         message_id: str,
     ) -> None:
-        if interaction.guild is None or not message_id.isdigit():
+        panel_id = parse_snowflake(message_id)
+        if interaction.guild is None or panel_id is None:
             await interaction.response.send_message(
                 "請在伺服器中輸入有效的訊息 ID。",
                 ephemeral=True,
             )
             return
 
-        panel_id = int(message_id)
         with closing(
             sqlite3.connect(database_path, timeout=10)
         ) as connection, connection:
