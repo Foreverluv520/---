@@ -1617,7 +1617,7 @@ def register_rpg_features(
             if self.values[0] == "settings":
                 config = _read_guild_config(database_path, interaction.guild_id)
                 await interaction.response.send_modal(
-                    RPGSettingsModal(*config)
+                    RPGSettingsModal(*config[:5])
                 )
             elif self.values[0] == "account":
                 await interaction.response.send_message(
@@ -1643,7 +1643,7 @@ def register_rpg_features(
             super().__init__(owner_id)
             self.add_item(AdminAction())
 
-    class RPGSettingsModal(discord.ui.Modal, title="伺服器 RPG 規則"):
+    class RPGSettingsModal(discord.ui.Modal, title="伺服器 RPG 規則（1/2）"):
         xp_rate = discord.ui.TextInput(label="經驗倍率（0.25–5）", max_length=5)
         gold_rate = discord.ui.TextInput(label="金幣倍率（0.25–5）", max_length=5)
         monster_offset = discord.ui.TextInput(
@@ -1658,6 +1658,73 @@ def register_rpg_features(
             label="野外怪物重生間隔（分鐘，0 代表關閉）",
             max_length=4,
         )
+
+        def __init__(
+            self,
+            current_xp: float,
+            current_gold: float,
+            current_offset: int,
+            current_cooldown: int,
+            current_respawn: int,
+        ) -> None:
+            super().__init__()
+            self.xp_rate.default = str(current_xp)
+            self.gold_rate.default = str(current_gold)
+            self.monster_offset.default = str(current_offset)
+            self.monster_cooldown.default = str(current_cooldown)
+            self.monster_respawn.default = str(current_respawn)
+
+        async def on_submit(self, interaction: discord.Interaction) -> None:
+            if not _is_guild_admin(interaction) or interaction.guild_id is None:
+                await interaction.response.send_message(
+                    "此功能只允許伺服器管理員使用。",
+                    ephemeral=True,
+                )
+                return
+            try:
+                xp_rate = float(self.xp_rate.value)
+                gold_rate = float(self.gold_rate.value)
+                monster_offset = int(self.monster_offset.value)
+                monster_cooldown = int(self.monster_cooldown.value)
+                monster_respawn = int(self.monster_respawn.value)
+            except ValueError:
+                await interaction.response.send_message(
+                    "請輸入有效的數字。",
+                    ephemeral=True,
+                )
+                return
+            try:
+                with closing(_connect(database_path)) as connection:
+                    row = _guild_config(connection, interaction.guild_id)
+                current_dungeon = row[5] if row else 240
+                current_pvp = row[6] if row else 60
+                set_guild_config(
+                    database_path,
+                    interaction.guild_id,
+                    xp_rate,
+                    gold_rate,
+                    monster_offset,
+                    monster_cooldown,
+                    monster_respawn,
+                    current_dungeon,
+                    current_pvp,
+                )
+            except ValueError as error:
+                await interaction.response.send_message(
+                    str(error),
+                    ephemeral=True,
+                )
+                return
+            await interaction.response.send_modal(
+                RPGAdvancedSettingsModal(
+                    database_path,
+                    interaction.guild_id,
+                    current_dungeon,
+                    current_pvp,
+                )
+            )
+
+    class RPGAdvancedSettingsModal(discord.ui.Modal, title="伺服器 RPG 規則（2/2）"):
         dungeon_cooldown = discord.ui.TextInput(
             label="地城冷卻（分鐘，0 代表關閉）",
             max_length=4,
@@ -1669,20 +1736,14 @@ def register_rpg_features(
 
         def __init__(
             self,
-            current_xp: float,
-            current_gold: float,
-            current_offset: int,
-            current_cooldown: int,
-            current_respawn: int,
+            database_path: Path,
+            guild_id: int,
             current_dungeon: int,
             current_pvp: int,
         ) -> None:
             super().__init__()
-            self.xp_rate.default = str(current_xp)
-            self.gold_rate.default = str(current_gold)
-            self.monster_offset.default = str(current_offset)
-            self.monster_cooldown.default = str(current_cooldown)
-            self.monster_respawn.default = str(current_respawn)
+            self.database_path = database_path
+            self.guild_id = guild_id
             self.dungeon_cooldown.default = str(current_dungeon)
             self.pvp_cooldown.default = str(current_pvp)
 
@@ -1694,16 +1755,32 @@ def register_rpg_features(
                 )
                 return
             try:
+                dungeon_cooldown = int(self.dungeon_cooldown.value)
+                pvp_cooldown = int(self.pvp_cooldown.value)
+            except ValueError:
+                await interaction.response.send_message(
+                    "請輸入有效的數字。",
+                    ephemeral=True,
+                )
+                return
+            try:
+                with closing(_connect(database_path)) as connection:
+                    row = _guild_config(connection, self.guild_id)
+                current_xp = row[0] if row else 1.0
+                current_gold = row[1] if row else 1.0
+                current_offset = row[2] if row else 0
+                current_cooldown = row[3] if row else 30
+                current_respawn = row[4] if row else 60
                 set_guild_config(
-                    database_path,
-                    interaction.guild_id,
-                    float(self.xp_rate.value),
-                    float(self.gold_rate.value),
-                    int(self.monster_offset.value),
-                    int(self.monster_cooldown.value),
-                    int(self.monster_respawn.value),
-                    int(self.dungeon_cooldown.value),
-                    int(self.pvp_cooldown.value),
+                    self.database_path,
+                    self.guild_id,
+                    current_xp,
+                    current_gold,
+                    current_offset,
+                    current_cooldown,
+                    current_respawn,
+                    dungeon_cooldown,
+                    pvp_cooldown,
                 )
             except ValueError as error:
                 await interaction.response.send_message(
@@ -1714,6 +1791,11 @@ def register_rpg_features(
             await interaction.response.send_message(
                 "已更新本伺服器 RPG 經驗、金幣、怪物等級、怪物重生、地城與 PvP 冷卻設定。",
                 ephemeral=True,
+            )
+            logger.info(
+                "RPG admin updated server settings guild=%s actor=%s",
+                self.guild_id,
+                interaction.user.id,
             )
 
     class AdminTarget(discord.ui.UserSelect):
@@ -1882,22 +1964,9 @@ def register_rpg_features(
 
 
     class AccountManagementModal(discord.ui.Modal, title="管理帳號"):
-        action = discord.ui.Select(
-            placeholder="選擇帳號操作",
-            min_values=1,
-            max_values=1,
-            options=[
-                discord.SelectOption(
-                    label="重製帳號",
-                    value="reset",
-                    description="清除進度、裝備、分支與隱藏職業",
-                ),
-                discord.SelectOption(
-                    label="切換帳號（改名）",
-                    value="rename",
-                    description="變更角色名稱",
-                ),
-            ],
+        action = discord.ui.TextInput(
+            label="帳號操作（reset 重製 / rename 改名）",
+            max_length=10,
         )
         name = discord.ui.TextInput(
             label="新角色名稱（改名時填寫）",
@@ -1917,17 +1986,21 @@ def register_rpg_features(
                     ephemeral=True,
                 )
                 return
-            action = self.action.values[0]
+            action = self.action.value.strip().lower()
             if action == "reset":
                 result = reset_player(self.database_path, self.user_id)
-            else:
+            elif action == "rename":
                 if not self.name.value:
                     await interaction.response.send_message(
                         "改名需要填寫新角色名稱。",
                         ephemeral=True,
                     )
                     return
-                result = rename_player(self.database_path, self.user_id, self.name.value)
+                result = rename_player(
+                    self.database_path, self.user_id, self.name.value
+                )
+            else:
+                result = "未知的操作，請使用 reset 或 rename。"
             await interaction.response.send_message(result, ephemeral=True)
             logger.info(
                 "RPG admin account action guild=%s actor=%s target=%s action=%s",
@@ -1939,27 +2012,13 @@ def register_rpg_features(
 
 
     class HiddenClassModal(discord.ui.Modal, title="隱藏職業管理"):
-        class_choice = discord.ui.Select(
-            placeholder="選擇隱藏職業",
-            min_values=1,
-            max_values=1,
-            options=[
-                discord.SelectOption(
-                    label=label,
-                    value=class_id,
-                    description=f"強度倍率 {power:.2f}",
-                )
-                for class_id, (label, power) in HIDDEN_CLASSES.items()
-            ],
+        class_id = discord.ui.TextInput(
+            label="隱藏職業 ID（如 void_reaver）",
+            max_length=50,
         )
-        grant = discord.ui.Select(
-            placeholder="選擇授予或撤回",
-            min_values=1,
-            max_values=1,
-            options=[
-                discord.SelectOption(label="授予隱藏職業", value="grant"),
-                discord.SelectOption(label="撤回隱藏職業", value="revoke"),
-            ],
+        action = discord.ui.TextInput(
+            label="操作（grant 授予 / revoke 撤回）",
+            max_length=10,
         )
 
         def __init__(self, database_path: Path, user_id: int) -> None:
@@ -1974,11 +2033,14 @@ def register_rpg_features(
                     ephemeral=True,
                 )
                 return
-            class_id = self.class_choice.values[0]
-            if self.grant.values[0] == "grant":
+            class_id = self.class_id.value.strip()
+            action = self.action.value.strip().lower()
+            if action == "grant":
                 result = grant_hidden_class(self.database_path, self.user_id, class_id)
-            else:
+            elif action == "revoke":
                 result = revoke_hidden_class(self.database_path, self.user_id, class_id)
+            else:
+                result = "未知的操作，請使用 grant 或 revoke。"
             await interaction.response.send_message(result, ephemeral=True)
             logger.info(
                 "RPG admin hidden class guild=%s actor=%s target=%s class=%s action=%s",
@@ -1986,7 +2048,7 @@ def register_rpg_features(
                 interaction.user.id,
                 self.user_id,
                 class_id,
-                self.grant.values[0],
+                action,
             )
 
 

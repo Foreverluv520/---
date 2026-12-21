@@ -288,7 +288,7 @@ class BotInputAndEventTests(unittest.TestCase):
                     self.assertIsNotNone(giveaway)
                     self.assertEqual(
                         {command.name for command in giveaway.commands},
-                        {"create"},
+                        {"create", "list", "reroll"},
                     )
                     view_store = client._connection._view_store
                     active_custom_ids = {

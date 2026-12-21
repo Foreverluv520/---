@@ -712,6 +712,15 @@ def create_bot() -> commands.Bot:
             timestamp=discord.utils.utcnow(),
         )
 
+    def _user_label(user: discord.User | discord.Member | None) -> str:
+        """以 escaped 顯示名稱記錄使用者，避免在日誌中暴露原始 ID 與提及。"""
+        if user is None:
+            return "未知使用者"
+        name = getattr(user, "display_name", None) or getattr(
+            user, "name", None
+        ) or "未知使用者"
+        return discord.utils.escape_markdown(str(name))
+
     async def send_welcome(member: discord.Member, joined: bool) -> None:
         channel_id = welcome_channels.get(str(member.guild.id))
         if channel_id is None:
@@ -753,7 +762,9 @@ def create_bot() -> commands.Bot:
                 ).fetchone()
             if row is not None:
                 inviter_id, invite_code = row
-                inviter_text = f"\n邀請人：<@{inviter_id}>（代碼 `{invite_code}`）"
+                inviter_member = member.guild.get_member(inviter_id)
+                inviter_name = _user_label(inviter_member) if inviter_member else "未知使用者"
+                inviter_text = f"\n邀請人：{inviter_name}（代碼 `{invite_code}`）"
         except sqlite3.Error:
             logger.exception("Could not read invite attribution for welcome")
 
@@ -777,7 +788,7 @@ def create_bot() -> commands.Bot:
             member.guild.id,
             make_log_embed(
                 "成員加入",
-                f"{member.mention}（`{member}`，ID：`{member.id}`）加入伺服器。",
+                f"{_user_label(member)} 加入伺服器。",
             ),
         )
         await send_welcome(member, joined=True)
@@ -788,7 +799,7 @@ def create_bot() -> commands.Bot:
             member.guild.id,
             make_log_embed(
                 "成員離開",
-                f"{member}（ID：`{member.id}`）離開伺服器。",
+                f"{_user_label(member)} 離開伺服器。",
             ),
         )
         await send_welcome(member, joined=False)
@@ -801,8 +812,8 @@ def create_bot() -> commands.Bot:
             message.guild.id,
             make_log_embed(
                 "訊息已刪除",
-                f"作者：{message.author.mention}（ID：`{message.author.id}`）\n"
-                f"頻道：{message.channel.mention}\n"
+                f"作者：{_user_label(message.author)}\n"
+                f"頻道：{message.channel.name}\n"
                 f"訊息 ID：`{message.id}`\n"
                 "為保護隱私，不記錄訊息內容。",
             ),
@@ -822,8 +833,8 @@ def create_bot() -> commands.Bot:
             before.guild.id,
             make_log_embed(
                 "訊息已編輯",
-                f"作者：{before.author.mention}（ID：`{before.author.id}`）\n"
-                f"頻道：{before.channel.mention}\n"
+                f"作者：{_user_label(before.author)}\n"
+                f"頻道：{before.channel.name}\n"
                 f"訊息 ID：`{before.id}`\n"
                 "為保護隱私，不記錄訊息內容。",
             ),
@@ -1045,7 +1056,7 @@ def create_bot() -> commands.Bot:
             if interaction.guild is None:
                 return
             details = (
-                f"執行者：{interaction.user.mention}（ID：`{interaction.user.id}`）\n"
+                f"執行者：{_user_label(interaction.user)}\n"
                 f"對象：{target}\n"
                 f"原因：{reason or '未提供'}"
             )
@@ -1098,7 +1109,7 @@ def create_bot() -> commands.Bot:
             await log_moderation(
                 interaction,
                 "踢出成員",
-                f"{member}（ID：`{member.id}`）",
+                _user_label(member),
                 reason,
             )
             await interaction.followup.send(
@@ -1142,7 +1153,7 @@ def create_bot() -> commands.Bot:
             await log_moderation(
                 interaction,
                 "封鎖成員",
-                f"{member}（ID：`{member.id}`）",
+                _user_label(member),
                 reason,
             )
             await interaction.followup.send(
@@ -1191,7 +1202,7 @@ def create_bot() -> commands.Bot:
             await log_moderation(
                 interaction,
                 "暫時禁言",
-                f"{member}（ID：`{member.id}`），{minutes} 分鐘",
+                f"{_user_label(member)}，{minutes} 分鐘",
                 reason,
             )
             await interaction.followup.send(
@@ -1232,7 +1243,7 @@ def create_bot() -> commands.Bot:
             await log_moderation(
                 interaction,
                 "清除訊息",
-                f"{channel.mention}，{len(deleted)} 則訊息",
+                f"{channel.name}，{len(deleted)} 則訊息",
                 None,
             )
             await interaction.followup.send(
@@ -2022,13 +2033,13 @@ def register_giveaway_features(
             ephemeral=True,
         )
         await send_log(
-            guild.id,
-            make_log_embed(
-                "身份組領取",
-                f"成員：{member.mention}（ID：`{member.id}`）\n"
-                f"操作：領取「{role.name}」",
-            ),
-        )
+                guild.id,
+                make_log_embed(
+                    "身份組領取",
+                    f"成員：{_user_label(member)}\n"
+                    f"操作：領取「{role.name}」",
+                ),
+            )
 
     async def handle_role_remove(
         role_id: int,
@@ -2149,7 +2160,7 @@ def register_giveaway_features(
         def __init__(
             self,
             role_id: int,
-            label: str,
+            label: str = "領取",
             disabled: bool = False,
         ) -> None:
             super().__init__(
@@ -2167,7 +2178,7 @@ def register_giveaway_features(
         def __init__(
             self,
             role_id: int,
-            label: str,
+            label: str = "刪除",
             disabled: bool = False,
         ) -> None:
             super().__init__(
@@ -2185,12 +2196,12 @@ def register_giveaway_features(
         def __init__(
             self,
             role_id: int,
-            label: str,
+            label: str = "領取",
             disabled: bool = False,
         ) -> None:
             super().__init__(timeout=None)
             self.add_item(RoleAddButton(role_id, label, disabled))
-            self.add_item(RoleRemoveButton(role_id, label, disabled))
+            self.add_item(RoleRemoveButton(role_id, "刪除", disabled))
 
     with closing(sqlite3.connect(database_path, timeout=10)) as connection, connection:
         active_giveaways = connection.execute(
@@ -2401,12 +2412,13 @@ def register_giveaway_features(
                 )
 
         if original_updated and winner_ids:
-            winner_mentions = " ".join(
-                f"<@{user_id}>" for user_id in winner_ids
-            )
+            winner_names = []
+            for user_id in winner_ids:
+                user = client.get_user(user_id)
+                winner_names.append(_user_label(user) if user else f"使用者 {user_id}")
             result_text = (
                 f"🎉「{discord.utils.escape_markdown(prize)}」抽獎結果："
-                f"恭喜 {winner_mentions}！"
+                f"恭喜 {'、'.join(winner_names)}！"
             )
             try:
                 await channel.send(
@@ -2960,6 +2972,66 @@ def register_giveaway_features(
             winners,
         )
         await interaction.followup.send("已重新抽出並公布新得主。", ephemeral=True)
+
+    @giveaway_group.command(name="list", description="列出本伺服器已完成並公布的抽獎")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    async def giveaway_list(interaction: discord.Interaction) -> None:
+        if interaction.guild_id is None:
+            await interaction.response.send_message(
+                "此指令只能在伺服器中使用。",
+                ephemeral=True,
+            )
+            return
+        await interaction.response.defer(ephemeral=True)
+        with closing(sqlite3.connect(database_path, timeout=10)) as connection:
+            rows = connection.execute(
+                """
+                SELECT giveaway_id, prize, winner_count, winners_json, ended_at
+                FROM giveaways
+                WHERE guild_id = ? AND status = 'completed' AND announced_at IS NOT NULL
+                ORDER BY ended_at DESC
+                LIMIT 25
+                """,
+                (interaction.guild_id,),
+            ).fetchall()
+        if not rows:
+            await interaction.followup.send(
+                "本伺服器目前沒有已完成且已公布的抽獎。",
+                ephemeral=True,
+            )
+            return
+        lines = []
+        for giveaway_id, prize, winner_count, winners_json, ended_at in rows:
+            try:
+                winners = json.loads(winners_json or "[]")
+                actual_winners = len(winners)
+            except (json.JSONDecodeError, TypeError):
+                actual_winners = 0
+            lines.append(
+                f"• `{giveaway_id}` — {discord.utils.escape_markdown(prize)} "
+                f"（得主 {actual_winners} 人，結束 <t:{int(ended_at)}:R>）"
+            )
+        embed = discord.Embed(
+            title=f"{interaction.guild.name}｜已完成抽獎",
+            description="\n".join(lines),
+            color=discord.Color.blue(),
+        )
+        await interaction.followup.send(embed=embed, ephemeral=True)
+
+    @giveaway_group.command(name="reroll", description="重新抽出已完成且已公布抽獎的得主")
+    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.describe(giveaway_id="要重新抽獎的抽獎 ID（見 /giveaway list）")
+    async def giveaway_reroll(
+        interaction: discord.Interaction,
+        giveaway_id: str,
+    ) -> None:
+        if interaction.guild_id is None:
+            await interaction.response.send_message(
+                "此指令只能在伺服器中使用。",
+                ephemeral=True,
+            )
+            return
+        await handle_giveaway_reroll(giveaway_id, interaction)
 
     client.tree.add_command(giveaway_group)
 

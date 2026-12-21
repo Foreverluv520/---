@@ -11,6 +11,16 @@ from discord import app_commands
 from discord.ext import commands
 
 
+def _user_label(user: discord.User | discord.Member | None) -> str:
+    """以 escaped 顯示名稱記錄使用者，避免在日誌中暴露原始 ID 與提及。"""
+    if user is None:
+        return "未知使用者"
+    name = getattr(user, "display_name", None) or getattr(
+        user, "name", None
+    ) or "未知使用者"
+    return discord.utils.escape_markdown(str(name))
+
+
 def initialize_community_database(database_path: Path) -> None:
     database_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(database_path)) as connection, connection:
@@ -460,10 +470,10 @@ def register_community_features(
         await log_ticket(
             guild.id,
             "工單開啟",
-            f"用戶：{member.mention}（{member.id}）\n"
-            f"工單頻道：{channel.mention}\n"
+            f"用戶：{_user_label(member)}\n"
+            f"工單頻道：{channel.name}\n"
             f"工單 ID：{ticket_id}\n"
-            f"支援人員：{staff_role.mention}",
+            f"支援人員：{staff_role.name}",
         )
 
         try:
@@ -585,12 +595,20 @@ def register_community_features(
             )
             return
 
+        # 工單關閉時，將頻道名稱從 ticket- 開頭改為 close- 開頭，
+        # 方便一眼區分已結束的工單。
+        if channel.name.startswith("ticket-"):
+            try:
+                await channel.edit(name="close-" + channel.name[len("ticket-"):])
+            except discord.HTTPException:
+                logger.exception("Could not rename ticket channel to close- prefix")
+
         await log_ticket(
             guild.id,
             "工單關閉",
-            f"關閉者：{member.mention}（{member.id}）\n"
-            f"原工單用戶：<@{ticket[1]}>（{ticket[1]}）\n"
-            f"工單頻道：{channel.mention}\n"
+            f"關閉者：{_user_label(member)}\n"
+            f"原工單用戶：{_user_label(guild.get_member(ticket[1])) if guild else '未知使用者'}（{ticket[1]}）\n"
+            f"工單頻道：{channel.name}\n"
             f"工單 ID：{ticket[0]}\n"
             "狀態：已關閉（未刪除頻道）",
         )
@@ -708,9 +726,9 @@ def register_community_features(
         await log_ticket(
             guild.id,
             "工單刪除",
-            f"刪除者：{member.mention}（{member.id}）\n"
-            f"原工單用戶：<@{ticket[1]}>（{ticket[1]}）\n"
-            f"工單頻道：`{channel.name}`（ID：`{channel.id}`）\n"
+            f"刪除者：{_user_label(member)}\n"
+            f"原工單用戶：{_user_label(guild.get_member(ticket[1])) if guild else '未知使用者'}\n"
+            f"工單頻道：{channel.name}\n"
             f"工單 ID：{ticket[0]}\n"
             "狀態：已刪除",
         )
