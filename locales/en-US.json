@@ -1,0 +1,460 @@
+{
+  "language": {
+    "name": "English",
+    "code": "en-US"
+  },
+  "common": {
+    "title": "Bot",
+    "success": "✅ Success",
+    "error": "❌ Error",
+    "warning": "⚠️ Warning",
+    "info": "ℹ️ Info",
+    "confirm": "✅ Confirm",
+    "cancel": "❌ Cancel",
+    "close": "🔒 Close",
+    "delete": "🗑️ Delete",
+    "unknown": "Unknown",
+    "administrator": "Administrator",
+    "moderator": "Moderator",
+    "user": "User",
+    "channel": "Channel",
+    "time": "Time",
+    "date": "Date",
+    "server": "Server",
+    "member": "Member",
+    "role": "Role",
+    "message": "Message",
+    "command": "Command",
+    "permission": "Permission",
+    "missing_permission": "You are missing required permissions: {permissions}",
+    "bot_owner_only": "Only the bot owner can use this command.",
+    "guild_only": "This command can only be used in a server.",
+    "loading": "Processing...",
+    "completed": "Completed",
+    "failed": "Failed",
+    "cancelled": "Cancelled",
+    "no_results": "No results found",
+    "pagination": "Page {page} / {total}",
+    "previous": "Previous",
+    "next": "Next"
+  },
+  "help": {
+    "title": "Command List",
+    "description": "View available bot commands",
+    "common": "Common Commands",
+    "moderation": "Moderation & Protection",
+    "giveaway": "Giveaway System",
+    "role": "Role System",
+    "ticket": "Ticket System",
+    "welcome": "Welcome & Leave",
+    "language": "Language Settings",
+    "log": "Log System",
+    "say": "Broadcast Message",
+    "ping": "Check bot latency",
+    "info": "View bot information",
+    "status": "Set bot status (bot owner only)"
+  },
+  "commands": {
+    "ping": {
+      "name": "ping",
+      "description": "Check if the bot is online",
+      "response": "🏓 Pong! Latency: {latency} ms"
+    },
+    "info": {
+      "name": "info",
+      "description": "View bot information",
+      "title": "Bot Information",
+      "description_text": "{bot} is now online.",
+      "name_field": "Name",
+      "latency_field": "Latency"
+    },
+    "say": {
+      "name": "say",
+      "description": "Send a message via webhook",
+      "message_param": "Message to send",
+      "channel_param": "Target channel",
+      "name_param": "Display name",
+      "avatar_param": "Avatar URL",
+      "success": "Message sent.",
+      "error": "Failed to send message.",
+      "missing_webhook_permission": "Bot needs \"Manage Webhooks\" permission to use this command.",
+      "webhook_create_failed": "Failed to create webhook.",
+      "send_failed": "Message send failed: {error}",
+      "cleanup_failed": "Webhook cleanup failed: {error}"
+    },
+    "log": {
+      "name": "log",
+      "description": "Configure server webhook logging",
+      "set": {
+        "name": "set",
+        "description": "Set this server's log webhook",
+        "success": "Log webhook has been set for this server. URL saved to local config.",
+        "modal_title": "Webhook Setup",
+        "url_label": "Webhook URL",
+        "url_placeholder": "https://discord.com/api/webhooks/..."
+      },
+      "test": {
+        "name": "test",
+        "description": "Send test log",
+        "success": "Test log sent successfully.",
+        "failure": "Test log failed, please confirm the webhook is still valid.",
+        "not_set": "No log webhook configured yet, please use `/log set` first."
+      },
+      "remove": {
+        "name": "remove",
+        "description": "Remove this server's log webhook",
+        "success": "Log webhook removed for this server.",
+        "not_set": "This server currently has no log webhook configured.",
+        "failure": "Failed to remove settings, please check bot data folder write permissions."
+      }
+    },
+    "status": {
+      "name": "status",
+      "description": "Set bot status and activity",
+      "success": "Bot status updated and will persist after reconnection.",
+      "activity_too_long": "Activity text cannot exceed 128 characters.",
+      "visibility": "Bot display status",
+      "activity": "Game/activity text to display; leave empty to clear",
+      "online": "Online",
+      "idle": "Idle",
+      "dnd": "Do Not Disturb",
+      "invisible": "Invisible"
+    },
+    "language": {
+      "name": "language",
+      "description": "Set bot language",
+      "title": "🌐 Language Settings / 語言設定",
+      "current": "Current language: {language}",
+      "changed": "Language changed to: {language}",
+      "server_set": "Server default language set to: {language}",
+      "server_current": "Current server language: {language}",
+      "buttons": {
+        "zh-TW": "🇹🇼 繁體中文",
+        "en-US": "🇺🇸 English"
+      }
+    }
+  },
+  "giveaway": {
+    "title": "🎉 Giveaway",
+    "group_name": "giveaway",
+    "group_description": "Create and manage automatic giveaways",
+    "create": {
+      "name": "create",
+      "description": "Create a button-based automatic giveaway",
+      "prize_param": "Giveaway prize",
+      "duration_param": "Giveaway duration (minutes, 1 to 10080)",
+      "winners_param": "Number of winners (1 to 20)",
+      "channel_param": "Publish channel",
+      "notification_channel_param": "Notification channel",
+      "notify_role_param": "Notify role",
+      "custom_message_param": "Custom notification message",
+      "success": "Giveaway created: {jump_url}",
+      "error_too_long": "Prize name must be 1 to 100 characters.",
+      "error_guild": "Please create giveaways in a server text channel.",
+      "error_failed": "Failed to create giveaway, please try again.",
+      "error_message_save": "Giveaway message sent, but data save failed; buttons disabled, check bot logs.",
+      "error_permission": "Giveaway creation failed, please confirm bot has channel send permissions."
+    },
+    "list": {
+      "name": "list",
+      "description": "List completed and published giveaways for this server",
+      "title": "{guild_name}｜Completed Giveaways",
+      "none": "This server currently has no completed and published giveaways.",
+      "entry": "• `{id}` — {prize} ({count} winner(s), ended {time})"
+    },
+    "reroll": {
+      "name": "reroll",
+      "description": "Re-roll winners for a completed and published giveaway",
+      "giveaway_id_param": "Giveaway ID to re-roll (see /giveaway list)",
+      "success": "New winners have been re-rolled and published.",
+      "error_not_found": "No completed and published giveaway found for this server.",
+      "error_expired": "This re-roll button has expired, please use the latest giveaway result message.",
+      "error_no_eligible": "No eligible participants without prior wins available for re-roll.",
+      "error_invalid_id": "Invalid giveaway ID format.",
+      "error_permission": "Only members with \"Manage Server\" permission can re-roll."
+    },
+    "embed": {
+      "title": "🎉 Giveaway",
+      "description": "{description}",
+      "info_title": "📋 Related Information",
+      "host": "👤 Host: {host}",
+      "prize": "🎁 Prize: {prize}",
+      "winners": "🏆 Winner Count: {count}",
+      "participants": "👥 Participants: {count}",
+      "ends_at": "🕒 End Time: {time}",
+      "countdown": "⏳ Time Remaining: {time}",
+      "footer": "Giveaway ID: {id}"
+    },
+    "buttons": {
+      "join": "🎉 Participants ({count})",
+      "participants": "ℹ️ View Participants",
+      "reroll": "🔄 Re-roll",
+      "end": "🟥 End Giveaway",
+      "joined": "✅ Joined",
+      "joined_disabled": "✅ Joined"
+    },
+    "join": {
+      "success": "You have joined the giveaway.",
+      "already": "You have already joined this giveaway.",
+      "closed": "This giveaway has ended or cannot be joined.",
+      "not_found": "Giveaway not found.",
+      "error": "Failed to join giveaway, please try again."
+    },
+    "participants_view": {
+      "title": "Giveaway Participants ({total})",
+      "none": "No participants yet.",
+      "footer": "Page {page} / {total}",
+      "prev": "Previous",
+      "next": "Next",
+      "error_not_found": "Could not find this giveaway's participant list.",
+      "error_load": "Failed to load participant list, please try again."
+    },
+    "end": {
+      "title": "🏁 Giveaway Ended",
+      "description": "Participants: {count}\nWinners: {winners}",
+      "no_winners": "No participants",
+      "permission": "Only members with \"Manage Server\" permission can end giveaways.",
+      "not_found": "Giveaway not found.",
+      "already_ended": "This giveaway has already ended.",
+      "success": "Giveaway ended, winners are:",
+      "not_enough": "Not enough participants to draw winners."
+    },
+    "reroll_button": {
+      "title": "🔄 Re-roll Giveaway",
+      "description": "New winners have been re-rolled.",
+      "no_eligible": "No eligible participants without prior wins available for re-roll.",
+      "announcement": "🎉 \"{prize}\" Giveaway Result: Congratulations {winners}!"
+    },
+    "worker": {
+      "title": "🎉 Giveaway Result",
+      "footer": "Giveaway ID: {id}",
+      "ended_content": "Giveaway ended, winners are:",
+      "no_participants": "This giveaway had no participants.",
+      "winners_label": "Winners:",
+      "log_title": "Giveaway Ended",
+      "log_description": "Giveaway ID: `{id}`\nParticipants: {count}\nWinners: {count}",
+      "end_title": "Giveaway Ended Early",
+      "end_description": "Giveaway ID: `{id}`\nOperator: {user}\nParticipants: {count}\nWinners: {count}"
+    },
+    "notification": {
+      "title": "🎉 New Giveaway",
+      "description": "A new giveaway has started!",
+      "prize": "🎁 Prize: {prize}",
+      "host": "👤 Host: {host}",
+      "ends_at": "🕒 End Time: {time}",
+      "join_button": "Join Giveaway"
+    },
+    "countdown_update": "⏳ Time remaining: {time}"
+  },
+  "reaction_roles": {
+    "group_name": "rolebutton",
+    "group_description": "Create self-assignable role buttons",
+    "create": {
+      "name": "create",
+      "description": "Create a role button message",
+      "role_param": "Role to configure",
+      "label_param": "Button label (retained for compatibility, no longer displayed)",
+      "channel_param": "Publish channel",
+      "success": "Role button published: {jump_url}",
+      "error_too_long": "Button text must be 1 to 80 characters.",
+      "error_not_self_assignable": "This role contains administrator permissions, is an integration role, or cannot be self-assigned.",
+      "error_bot_permission": "Bot needs \"Manage Roles\" permission and its highest role must be above the role to assign.",
+      "error_guild": "This command can only be used in a server.",
+      "error_role_channel": "Role and channel must belong to the current server.",
+      "error_failed": "Failed to create button, please confirm bot channel permissions.",
+      "error_save": "Button message created, but settings save failed; button disabled."
+    },
+    "remove": {
+      "name": "remove",
+      "description": "Remove a role button message",
+      "message_id_param": "Button message ID",
+      "success": "Role button removed.",
+      "error_not_found": "Role button settings not found.",
+      "error_failed": "Failed to remove role button, please try again."
+    },
+    "embed": {
+      "title": "身分組 / Roles",
+      "description": "Click the buttons below to claim or remove roles.",
+      "role_format": "{emoji} **{role_name}**",
+      "footer": "Role Management"
+    },
+    "buttons": {
+      "add": "✅ Get Role",
+      "remove": "❌ Remove Role"
+    },
+    "role_added": "Role claimed: {role}",
+    "role_removed": "Role removed: {role}",
+    "role_already_has": "You already have role: {role}",
+    "role_not_has": "You do not have role: {role}",
+    "role_error": "An error occurred while processing the role, please try again.",
+    "role_not_found": "Specified role not found.",
+    "role_permission": "Bot does not have sufficient permissions to manage this role.",
+    "log_title": "Button Role Update",
+    "log_description": "Member: {member} (ID: `{id}`)\nAction: {action}「{role}」"
+  },
+  "ticket": {
+    "group_name": "ticket",
+    "group_description": "Configure and create private support tickets",
+    "setup": {
+      "name": "setup",
+      "description": "Set support role and ticket category",
+      "staff_role_param": "Support role that can view and handle tickets",
+      "category_param": "Category for ticket channels",
+      "success": "Ticket configured: support role {role}, category {category}.",
+      "error_failed": "Failed to save ticket settings, please try again."
+    },
+    "panel": {
+      "name": "panel",
+      "description": "Publish ticket panel in current channel",
+      "title": "Need Help?",
+      "description": "Click the button to create a private ticket visible only to you and support staff.",
+      "error_setup_first": "Please use `/ticket setup` to configure support role first.",
+      "error_failed": "Failed to publish ticket panel, please confirm bot has channel send permissions.",
+      "error_save": "Ticket panel published, but settings save failed.",
+      "success": "Ticket panel published."
+    },
+    "open": {
+      "title": "🎫 Ticket Created",
+      "description": "Channel: {channel}\nPlease describe your issue here.",
+      "welcome": "{member}, please describe your issue here.\nSupport staff: {staff}",
+      "error_channel": "Unable to retrieve bot guild member data.",
+      "error_create": "Failed to create ticket channel, please try again.",
+      "error_save": "Ticket channel created but data save failed; channel cleaned up; contact admin.",
+      "error_message": "Ticket message send failed, channel cleaned up.",
+      "existing": "You already have an open ticket: {channel}",
+      "creating": "Your ticket is being created, please wait.",
+      "permission": "Bot needs \"Manage Channels\" permission to create and delete tickets.",
+      "not_panel": "Please use the ticket panel in the server to open a ticket."
+    },
+    "close": {
+      "title": "🔒 Are you sure you want to close this ticket?",
+      "description": "After closing, general users will no longer be able to speak in this ticket channel.",
+      "confirm": "✅ Confirm Close",
+      "cancel": "❌ Cancel",
+      "success_title": "🎫 Ticket Closed",
+      "success_description": "Ticket closed; administrators can delete this ticket channel.",
+      "log_title": "Ticket Closed",
+      "already_closed": "This is not a valid open ticket.",
+      "permission": "Only ticket openers, support staff, or administrators can close tickets.",
+      "error_save": "Failed to save closing status, ticket not closed.",
+      "no_staff_role": "Unable to verify support role permissions, ticket not closed.",
+      "expired": "Confirmation expired, please try again."
+    },
+    "delete": {
+      "title": "⚠️ Are you sure you want to permanently delete this ticket?",
+      "description": "This action may not be reversible, please confirm to continue.",
+      "confirm": "✅ Confirm Delete",
+      "cancel": "❌ Cancel",
+      "success": "Ticket deleted.",
+      "log_title": "Ticket Deleted",
+      "permission": "Ticket deletion requires \"Manage Server\" permission.",
+      "error_save": "Failed to save deletion status, ticket not deleted.",
+      "error_delete": "Failed to delete ticket channel, please try again.",
+      "expired": "Confirmation expired, please try again."
+    },
+    "view": {
+      "open_button": "Open Ticket",
+      "close_button": "Close Ticket",
+      "delete_button": "Delete Ticket"
+    },
+    "log": {
+      "open_title": "Ticket Opened",
+      "open_description": "User: {user}\nTicket Channel: {channel}\nTicket ID: {id}\nSupport Staff: {staff}",
+      "close_title": "Ticket Closed",
+      "close_description": "Closer: {user}\nOriginal User: {original_user}\nTicket Channel: {channel}\nTicket ID: {id}\nStatus: Closed (channel not deleted)",
+      "delete_title": "Ticket Deleted",
+      "delete_description": "Deleter: {user}\nTicket ID: {id}\nTime: {time}"
+    }
+  },
+  "welcome": {
+    "group_name": "welcome",
+    "group_description": "Configure welcome and leave notifications",
+    "set": {
+      "name": "set",
+      "description": "Set welcome message channel",
+      "channel_param": "Welcome message channel",
+      "success": "Welcome channel set to: {channel}",
+      "error_failed": "Failed to save welcome channel settings, please try again."
+    },
+    "remove": {
+      "name": "remove",
+      "description": "Remove welcome message channel setting",
+      "success": "Welcome channel setting removed.",
+      "error_not_set": "This server currently has no welcome channel configured.",
+      "error_failed": "Failed to remove welcome channel settings, please check bot data folder write permissions."
+    },
+    "embed": {
+      "welcome_title": "🌸 Welcome",
+      "leave_title": "🚪 Goodbye",
+      "welcome_description": "Welcome {user} to 「{server}」!\n\nHope you enjoy your stay～",
+      "leave_description": "{user} left 「{server}」!\n\nSee you again～",
+      "inviter": "Inviter: {inviter} (code `{code}`)",
+      "footer": "{bot_name} • {time}"
+    },
+    "variables": {
+      "user": "Member mention",
+      "username": "Member name",
+      "userid": "Member ID",
+      "server": "Server name",
+      "member_count": "Current member count",
+      "created_at": "Account creation time",
+      "joined_at": "Join server time"
+    },
+    "log": {
+      "join_title": "Member Joined",
+      "join_description": "{user} joined the server.",
+      "leave_title": "Member Left",
+      "leave_description": "{user} left the server."
+    }
+  },
+  "message_logs": {
+    "edit_title": "✏️ Message Edit Log",
+    "delete_title": "🗑️ Message Delete Log",
+    "editor": "Editor: {user}",
+    "deleter": "Deleter: {user}",
+    "author": "Author: {user}",
+    "original": "Original Content: {content}",
+    "modified": "Modified Content: {content}",
+    "channel": "Channel: {channel}",
+    "message_id": "Message ID: `{id}`",
+    "time": "Time: {time}",
+    "editor_unknown": "Editor: Unknown",
+    "deleter_unknown": "Deleter: Unknown",
+    "content_not_recorded": "Message content not recorded for privacy.",
+    "no_change": "Message content unchanged, skipping log."
+  },
+  "command_logs": {
+    "title": "📋 Command Usage Log",
+    "user": "User: {user}",
+    "command": "Command: /{command}",
+    "parameters": "Parameters: {params}",
+    "output": "Bot Output: {output}",
+    "result": "Result: {result}",
+    "error": "Error: {error}",
+    "time": "Time: {time}",
+    "channel": "Channel: {channel}",
+    "duration": "Duration: {duration} ms",
+    "success": "Success",
+    "failure": "Failure",
+    "security_warning": "Tokens and passwords are not logged."
+  },
+  "errors": {
+    "token_missing": "Please set DISCORD_TOKEN in the project .env file.",
+    "invalid_token": "Invalid bot token.",
+    "missing_intent": "Server Members Intent not enabled.",
+    "database_error": "Database operation failed, please try again.",
+    "http_error": "Discord API error (HTTP {status}).",
+    "not_found": "Specified resource not found.",
+    "forbidden": "Bot does not have sufficient permissions for this operation.",
+    "timeout": "Operation timed out, please try again.",
+    "unknown": "An unknown error occurred, please try again."
+  },
+  "confirmation": {
+    "title": "Confirm Action",
+    "description": "Please confirm you want to perform this action.",
+    "expired": "Confirmation expired, please try again.",
+    "already_executed": "This action has already been executed.",
+    "success": "Action completed successfully.",
+    "cancelled": "Action cancelled."
+  }
+}

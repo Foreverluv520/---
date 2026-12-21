@@ -1,407 +1,498 @@
-Discord 全功能整合機器人
+# Discord 全功能整合機器人 / Discord All-in-One Bot
 
-一套以 Python 開發的 Discord 多功能整合機器人，採用單一入口架構，由 "main.py" 統一啟動，整合伺服器管理、反核爆監控、RPG 冒險系統、成員歡迎通知、抽獎活動、自助身分組、工單系統及邀請統計等功能。
+一套以 Python 開發、採用單一入口 (`main.py` / `bot.py`) 架構的 Discord 多功能整合機器人。
+整合伺服器管理、反核爆監控、RPG 冒險系統、成員歡迎／離開通知、抽獎活動、自助身分組、工單系統、邀請統計及 Say Webhook 等功能。
 
-專案採模組化設計，將各項功能集中管理，並統一保存設定、資料庫及執行日誌，降低維護成本，方便後續擴充與部署。
+A multi-functional Discord bot written in Python with a single entry point (`main.py` / `bot.py`).
+Integrates server management, anti-nuke monitoring, RPG adventure system, welcome/leave notifications,
+giveaways, self-assignable roles, ticket system, invite statistics, and Say webhook.
 
-專案設計原則
+專案採模組化設計，各功能模組獨立維護，並由 `bot.py` 統一初始化、註冊指令與事件，資料皆以 SQLite 持久化儲存，重啟後不會遺失。
 
-- 單一入口： 僅需執行 "main.py" 即可啟動所有功能。
-- 資料集中： 所有設定與資料統一存放於 "data/bot/"。
-- 持久化儲存： 使用 SQLite 保存重要資料，重啟後不會遺失。
-- 安全監控： 透過 Discord Audit Log 偵測伺服器異常操作。
-- 部署彈性： 支援 Windows、Linux 及 Pterodactyl 環境。
-- 相容遷移： 啟動時自動整理舊版資料，保留既有 SQLite 資料。
+The project uses a modular design. Each feature module is maintained independently, and `bot.py` uniformly
+initializes modules, registers commands and events. All data is persisted with SQLite and survives restarts.
 
 ---
 
-01｜建立機器人與邀請至伺服器
+## 01｜專案介紹 / Project Introduction
 
-1. 建立 Discord Application
+### 專案特色 / Features
 
-前往 "Discord Developer Portal" (https://discord.com/developers/applications) 建立新的 Application，並完成以下設定：
+- 單一入口：僅需執行 `main.py` 即可啟動所有功能。
+- 模組化：每個功能以獨立模組實作，由 `bot.py` 統一整合。
+- 資料集中：所有設定與資料統一存放於 `data/bot/`，日誌存放於 `logs/`。
+- 持久化儲存：使用 SQLite 儲存重要資料，Bot 重啟後資料仍然存在。
+- 安全監控：透過 Discord Audit Log 偵測伺服器高風險管理操作（反核爆）。
+- 多語言：支援繁體中文 (`zh-TW`) 與英文 (`en-US`)，每伺服器及每使用者可獨立設定語言。
+- 部署彈性：支援 Windows、Linux 及 Pterodactyl 環境。
 
-Bot 設定
+- Single entry: run `main.py` to start all features.
+- Modular: each feature is an independent module, unified by `bot.py`.
+- Centralized data: settings and data under `data/bot/`, logs under `logs/`.
+- Persistent storage: SQLite stores important data; data survives Bot restarts.
+- Security monitoring: detects high-risk management operations via Discord Audit Log (Anti-Nuke).
+- Multilingual: supports Traditional Chinese (`zh-TW`) and English (`en-US`), per-guild and per-user language.
+- Deployment flexibility: supports Windows, Linux and Pterodactyl.
 
-- 開啟 Bot 頁面。
-- 啟用 Privileged Gateway Intents 中的 Server Members Intent。
-- 複製 Bot Token，供後續環境變數設定使用。
+---
 
-OAuth2 設定
+## 02｜完整功能列表 / Full Feature List
 
-進入 OAuth2 → URL Generator，勾選以下 Scopes：
+| 模組 / Module | 指令 / Commands | 說明 / Description |
+|---|---|---|
+| 管理 / Management | `/mod kick`、`/mod ban`、`/mod timeout`、`/mod purge` | 踢出、封鎖、暫時限制、清除訊息 |
+| 日誌 / Log | `/log set`、`/log test`、`/log remove` | 設定／測試／移除日誌 Webhook |
+| Say Webhook | `/say` | 以臨時 Webhook 身分發送訊息 |
+| 狀態／資訊 | `/status`、`/info`、`/ping`、`/help`、`/language` | 設定 Bot 狀態、資訊、延遲、指令選單、語言 |
+| 反核爆 / Anti-Nuke | `/admin` | 偵測高風險操作並發送警報（僅通知，不自動處罰） |
+| RPG 冒險 | `/rpg`、`/rpg-admin` | 建立角色、探索、地城、PvP、裝備、轉職分支；伺服器規則設定 |
+| 歡迎／離開 / Welcome | `/welcome set`、`/welcome remove`、`/welcome set_color`、`/welcome set_image` | 成員加入／離開通知設定 |
+| 工單 / Ticket | `/ticket setup`、`/ticket panel` | 私密工單及支援人員管理 |
+| 邀請 / Invites | `/invites check`、`/invites bonus`、`/invites fake`、`/invites left`、`/invites regular`、`/invites leaderboard` | 邀請統計及排行榜 |
+| 抽獎 / Giveaway | `/giveaway create`、`/giveaway list`、`/giveaway reroll` | 按鈕參加抽獎、列出、重新抽獎 |
+| 自助身分組 / Role Button | `/rolebutton create`、`/rolebutton remove` | 自行領取／移除身分組按鈕面板 |
 
-- "bot"
-- "applications.commands"
+---
 
-產生邀請連結，將機器人加入目標伺服器。
+## 03｜專案架構及資料夾說明 / Project Structure & Folders
 
-2. 機器人所需權限
+```
+<專案根目錄>/
+├── main.py              # 進入點：呼叫 bot.main()
+├── bot.py               # Bot 核心：建立 Client、初始化模組、註冊指令與事件
+├── i18n.py              # 多語言翻譯管理 (zh-TW / en-US)
+├── ui_helpers.py        # 統一 Embed 與 UI 輔助函式
+├── antinuke.py          # 反核爆監控模組
+├── community_features.py# 工單、邀請統計模組
+├── rpg_features.py      # RPG 冒險系統模組
+├── giveaway_system.py   # 抽獎系統模組
+├── reaction_roles.py    # 自助身分組模組
+├── welcome_leave.py     # 歡迎／離開通知模組
+├── message_logs.py      # 訊息編輯與刪除日誌模組
+├── command_logs.py      # 指令使用紀錄模組
+├── say_webhook.py       # Say 指令 Webhook 實作
+├── requirements.txt     # Python 相依套件
+├── .env.example         # 環境變數範例（不含真實 Token）
+├── .gitignore           # Git 忽略設定
+├── README.md            # 本說明文件
+├── locales/             # 翻譯檔 (en-US.json, zh-TW.json)
+├── tests/               # 單元測試
+├── data/bot/            # 執行時產生：SQLite 資料庫與設定檔
+└── logs/                # 執行時產生：執行日誌
+```
 
-依照功能需求授予以下權限：
+`main.py` 僅呼叫 `bot.main()`；`bot.py` 負責讀取 `.env`、建立 `commands.Bot`、初始化所有模組資料庫、註冊斜線指令、按鈕、選單與事件監聽器，並處理啟動與關閉。
 
-權限| 用途
-View Channels| 查看伺服器頻道
-Send Messages| 傳送訊息
-Read Message History| 讀取訊息紀錄
-Embed Links| 發送嵌入式訊息
-Manage Server| 管理伺服器設定
-View Audit Log| 偵測高風險管理操作
-Manage Channels| 建立及管理工單頻道
-Manage Roles| 管理及配置身分組
-Manage Webhooks| 設定日誌 Webhook
-Manage Messages| 管理訊息及清理訊息
-Kick Members| 踢出成員
-Ban Members| 封鎖成員
-Moderate Members| 暫時限制成員
-Manage Emojis and Stickers| 管理表情符號及貼圖
+`main.py` only calls `bot.main()`; `bot.py` reads `.env`, creates the `commands.Bot`, initializes all module databases,
+registers slash commands, buttons, selects, views and event listeners, and handles startup/shutdown.
 
-重要說明
+---
 
-- 反核爆監控必須具備 "View Audit Log"，才能取得操作者資訊。
-- 機器人的身分組順位必須高於需要管理的對象。
+## 04｜安裝與啟動教學 / Installation & Startup
+
+### 1. 安裝相依套件 / Install dependencies
+
+需要 Python 3.10+。
+
+Python 3.10+ is required.
+
+```bash
+pip install -r requirements.txt
+```
+
+`requirements.txt` 內容：
+
+```text
+discord.py>=2.4,<3
+python-dotenv>=1.0,<2
+```
+
+### 2. 設定環境變數 / Configure environment variables
+
+在專案根目錄建立 `.env`，參考 `.env.example`，填入 Discord Bot Token：
+
+Create `.env` at the project root, referencing `.env.example`, and fill in the Discord Bot Token:
+
+```env
+DISCORD_TOKEN=你的_Discord_Bot_Token
+```
+
+> ⚠️ 重要：Token 屬於最高敏感憑證，請勿公開或提交至 GitHub。若外洩，請立即至 Discord Developer Portal 重設。
+>
+> ⚠️ Important: The Token is a high-sensitivity credential. Do not publish or commit it to GitHub. If leaked, reset it immediately in the Discord Developer Portal.
+
+### 3. 啟動 Bot / Start the Bot
+
+```bash
+python main.py
+```
+
+Bot 會自動同步全域斜線指令（首次同步最長可能需約一小時才完全顯示），並初始化 `data/bot/` 與 `logs/` 資料夾。
+
+The Bot automatically syncs global slash commands (first sync may take up to an hour to fully appear) and initializes
+`data/bot/` and `logs/` folders.
+
+---
+
+## 05｜環境變數設定 / Environment Variables
+
+| 變數 / Variable | 必選 / Required | 說明 / Description | 範例 / Example |
+|---|---|---|---|
+| `DISCORD_TOKEN` | 是 | Discord Bot 憑證 | `DISCORD_TOKEN=MTI...` |
+
+只有 `DISCORD_TOKEN` 為必選。其餘行為透過程式碼預設值與 Discord 權限控制，不需額外環境變數。
+
+Only `DISCORD_TOKEN` is required. Other behaviors are controlled by code defaults and Discord permissions; no additional environment variables are needed.
+
+---
+
+## 06｜Discord 權限及 Intent / Discord Permissions & Intent
+
+### 需要啟用的 Intent / Required Intents
+
+在 Discord Developer Portal → Bot → Privileged Gateway Intents 中啟用：
+
+- **Server Members Intent** (`members`)：用於成員加入／離開通知。
+
+In Discord Developer Portal → Bot → Privileged Gateway Intents, enable:
+
+- **Server Members Intent** (`members`): used for welcome/leave notifications.
+
+### 建議授予的 Bot 權限 / Suggested Bot Permissions
+
+透過 OAuth2 → URL Generator，勾選 `bot` 與 `applications.commands` scopes，並授予以下權限：
+
+| 權限 / Permission | 用途 / Purpose |
+|---|---|
+| View Channels | 查看頻道 |
+| Send Messages | 傳送訊息 |
+| Read Message History | 讀取訊息紀錄 |
+| Embed Links | 發送嵌入式訊息 |
+| Manage Server | 管理伺服器設定 |
+| View Audit Log | 反核爆需讀取稽核日誌 |
+| Manage Channels | 建立及管理工單頻道 |
+| Manage Roles | 管理身分組（自助身分組） |
+| Manage Webhooks | 設定日誌 Webhook 與 Say 訊息 |
+| Manage Messages | 管理訊息及清除訊息 |
+| Kick Members / Ban Members / Moderate Members | 管理成員（踢出／封鎖／限制） |
+| Manage Emojis and Stickers | 管理表情符號與貼圖 |
+
+重要說明：
+
+- 反核爆監控必須具備 **View Audit Log**，才能取得操作者資訊。
+- Bot 身分組順位必須高於需要管理的對象。
 - 工單、自助身分組及管理功能須具備相應權限。
-- 歡迎通知及抽獎功能須能讀取與發送頻道訊息。
 
-3. 斜線指令同步
+Important notes:
 
-機器人採用 Discord 全域 Application Commands 同步機制。
+- Anti-Nuke monitoring requires **View Audit Log** to obtain operator information.
+- The Bot's role position must be higher than the targets it manages.
+- Tickets, self-assignable roles and management features require the corresponding permissions.
 
-首次啟動或更新指令後，可能需要等待一段時間才會完全顯示，最長可能約需一小時。
+### 斜線指令同步 / Slash Command Sync
 
----
+採用 Discord 全域 Application Commands 同步機制。首次啟動或更新指令後，可能需要等待一段時間才會完全顯示，最長約需一小時。
 
-02｜環境設定與啟動
-
-1. 設定 Discord Token
-
-在專案根目錄建立 ".env"，填入：
-
-DISCORD_TOKEN=YOUR_DISCORD_BOT_TOKEN
-
-注意事項：
-
-- Token 屬於機器人的最高敏感憑證，請勿公開。
-- 不要將 ".env" 上傳至 GitHub。
-- 若原本已有其他環境變數，請保留既有設定，只更新 Token 對應的變數。
-- 若 Token 不慎外洩，應立即至 Developer Portal 重設。
-
-2. 安裝與啟動
-
-Windows PowerShell：
-
-py -m venv .venv
-.venv\Scripts\Activate.ps1
-py -m pip install -r requirements.txt
-py main.py
-
-3. 啟動規範
-
-- 統一使用 "main.py" 作為唯一啟動入口。
-- 不要同時啟動多個相同 Bot 程序。
-- 更新依賴套件後，重新安裝 "requirements.txt"。
-- 正常停止及重新啟動不會清除已儲存的資料。
+Uses Discord global Application Commands sync. After first start or command updates, it may take up to an hour for commands to fully appear.
 
 ---
 
-03｜功能系統與指令總覽
+## 07｜資料庫架構 / Database Schema
 
-A. 伺服器管理與操作日誌
+所有資料庫為 SQLite，儲存於 `data/bot/`。啟動時自動建立缺失的資料表與欄位（安全 Migration），不會清空既有資料。
 
-提供完整的伺服器管理工具，包含基本資訊、管理指令、操作日誌及反核爆監控。
+All databases are SQLite, stored under `data/bot/`. Missing tables and columns are created automatically on startup (safe Migration); existing data is never cleared.
 
-指令| 功能說明
-"/help"| 透過分類選單查看完整指令列表
-"/ping"| 查看機器人連線延遲
-"/info"| 查看機器人基本資訊
-"/status"| 設定機器人狀態，僅 Bot 擁有者可使用
-"/say"| 以機器人身分發送指定訊息，須具備管理訊息權限
-"/log set"| 設定伺服器日誌 Webhook
-"/log test"| 測試日誌 Webhook 是否正常
-"/log remove"| 移除伺服器日誌設定
-"/mod kick"| 踢出指定成員
-"/mod ban"| 封鎖指定成員
-"/mod timeout"| 暫時限制指定成員
-"/mod purge"| 批次清除訊息
-"/admin"| 開啟反核爆管理面板
+### 資料表一覽 / Table Overview
 
-操作日誌機制
+| 資料庫檔 / DB file | 資料表 / Tables | 用途 / Purpose |
+|---|---|---|
+| `features.sqlite3` | `giveaways`, `giveaway_entries`, `giveaway_winner_history`, `role_panels` | 抽獎、參與者、得主歷史、自助身分組面板 |
+| `rpg.sqlite3` | `rpg_players`, `rpg_player_gear`, `rpg_activities`, ... | RPG 角色、裝備、活動、對戰 |
+| `antinuke.sqlite3` | `antinuke_settings` | 反核爆設定 |
+| `community.sqlite3` | `ticket_settings`, `ticket_panels`, `tickets`, `invite_stats`, ... | 工單、邀請統計 |
+| `welcome.sqlite3`? (見 welcome_leave) | `welcome_settings` | 歡迎／離開通知設定 |
+| `message_logs.sqlite3` | `message_edits`, `message_deletions` | 訊息編輯與刪除紀錄 |
+| `command_logs.sqlite3` | `command_logs` | 指令使用紀錄 |
+| `say.sqlite3` | `say_webhook_usage` | Say Webhook 使用紀錄 |
 
-- 每次斜線指令均會透過背景工作記錄。
-- 記錄內容包含指令名稱、使用者、伺服器及頻道 Metadata。
-- 不記錄指令參數，降低敏感資訊暴露風險。
-- 私訊中的指令紀錄會保存於本機日誌。
-- 伺服器日誌透過各伺服器獨立設定的 Webhook 傳送。
+### Migration 安全性 / Migration Safety
 
-反核爆監控（Anti-Nuke）
+- 所有資料表使用 `CREATE TABLE IF NOT EXISTS`，避免重複建立。
+- 缺欄位透過 `ALTER TABLE ADD COLUMN` 僅在不存在時補齊（`_add_column_if_missing`）。
+- `giveaways` 資料表經過版本追蹤（`PRAGMA user_version`），完成遷移後設為 `1`，並將既有已完成抽獎的得主寫入 `giveaway_winner_history`。
+- 適當新增索引（如 `idx_giveaways_due`, `idx_giveaways_unannounced`, `idx_giveaways_guild_status` 等）以提升讀取效能。
+- 所有 Migration 僅新增結構，不會刪除或重建既有資料。
 
-透過 Discord Audit Log 監控伺服器高風險操作，協助管理員及時發現異常管理行為。
-
-預設觸發條件：
-
-"10 秒內發生 3 次高風險操作"
-
-監控範圍包括：
-
-- 頻道建立、刪除及修改。
-- 身分組建立、刪除及修改。
-- 成員身分組異動。
-- 伺服器安全設定變更。
-- Webhook 建立及異動。
-- 整合服務異動。
-- 機器人加入伺服器。
-- 表情符號及貼圖異動。
-- 成員封鎖及踢出操作。
-
-安全設計： 反核爆系統採取通知優先原則。偵測到異常時只會發送警報，不會自動處罰操作者，也不會擅自修改伺服器設定，避免誤判造成額外影響。
+- All tables use `CREATE TABLE IF NOT EXISTS` to avoid duplicate creation.
+- Missing columns are added only when absent via `ALTER TABLE ADD COLUMN` (`_add_column_if_missing`).
+- The `giveaways` table is version-tracked (`PRAGMA user_version`); after migration it is set to `1`, and winners of existing completed giveaways are written to `giveaway_winner_history`.
+- Appropriate indexes are added (e.g. `idx_giveaways_due`, `idx_giveaways_unannounced`, `idx_giveaways_guild_status`) to improve read performance.
+- All Migrations only add structure; they never delete or rebuild existing data.
 
 ---
 
-B. RPG 冒險與角色成長系統
+## 08｜所有指令及使用方式 / All Commands & Usage
 
-內建完整的文字 RPG 系統，玩家可透過斜線指令進行角色培養、探索、地城挑戰、裝備收集及 PvP 對戰。
+### 管理 / Management
 
-指令| 功能說明
-"/rpg"| 開啟玩家 RPG 互動面板
-"/rpg-admin"| 管理 RPG 規則及玩家數值
+```
+/mod kick @成員 原因        # 踢出成員
+/mod ban @成員 原因          # 封鎖成員
+/mod timeout @成員 分鐘 原因  # 暫時限制成員發言
+/mod purge 數量              # 清除指定數量的訊息
+```
 
-角色系統
+需要 `Kick Members` / `Ban Members` / `Moderate Members` / `Manage Messages` 權限。
 
-- 共提供 10 種職業。
-- 角色最高等級為 100 級。
-- 每 10 級開放一次轉職。
-- 玩家可透過冒險及戰鬥累積經驗值。
+Requires `Kick Members` / `Ban Members` / `Moderate Members` / `Manage Messages` permissions.
 
-升級經驗需求
+### 日誌 Webhook / Log Webhook
 
-每提升一級，所需經驗值增加 10 點。
+```
+/log set Webhook_URL        # 設定日誌 Webhook URL
+/log test                   # 傳送測試日誌
+/log remove                 # 移除日誌 Webhook
+```
 
-等級| 升級所需經驗
-1 級| 100
-2 級| 110
-3 級| 120
-4 級| 130
-依此類推| 每級 +10
-100 級| 等級上限
+需要 `Manage Server` 與 `Manage Webhooks` 權限。
 
-裝備與附魔
+Requires `Manage Server` and `Manage Webhooks` permissions.
 
-- 共設有 13 個裝備部位。
-- 每個部位提供 10 階裝備。
-- 角色達到 50 級後開放附魔系統。
-- 附魔最高可提升至 +10。
+### Say Webhook
 
-冒險與戰鬥
+```
+/say 訊息 [頻道] [顯示名稱] [頭像網址]
+```
 
-- PVE 探索：每小時可進行一次。
-- 五關制地城：每 4 小時可挑戰一次。
-- PvP 對戰：採玩家邀請、對方接受後才開始的 1v1 挑戰機制。
+以臨時 Webhook 發送訊息，發送後立即刪除 Webhook。需要 `Manage Messages` 權限。
 
-管理功能
+Sends a message via a temporary webhook, then deletes the webhook immediately. Requires `Manage Messages` permission.
 
-管理員可透過 "/rpg-admin" 調整伺服器 RPG 規則及玩家數值，並管理整體遊戲環境。
+### 狀態／資訊
 
----
+```
+/ping                       # 查看連線延遲
+/info                       # 查看機器人資訊
+/status 線上 遊戲名稱        # 設定 Bot 狀態（僅 Bot 擁有者）
+/language zh-TW             # 設定伺服器預設語言
+/help                       # 查看指令選單
+```
 
-C. 社群管理與成員互動
+### 反核爆 / Anti-Nuke
 
-提供多種社群功能，減少管理員手動操作，提升伺服器互動性。
+```
+/admin                      # 開啟伺服器安全管理面板
+```
 
-歡迎通知
+偵測高風險操作（頻道／角色／成員變動、Webhook 更新等）並發送警報。僅通知，不會自動處罰。
 
-指令：
+Detects high-risk operations (channel/role/member changes, webhook updates, etc.) and sends alerts. Notification only, no automatic punishment.
 
-- "/welcome set"：設定成員加入／離開通知頻道。
-- "/welcome remove"：停用歡迎通知。
+### RPG 冒險 / RPG Adventure
 
-抽獎系統
+```
+/rpg                        # 開啟冒險者公會面板（建立角色、探索、地城、PvP、裝備、轉職）
+/rpg-admin                  # 調整伺服器 RPG 規則（經驗倍率、金幣倍率、怪物等級、怪物出生冷卻）
+```
 
-指令：
+轉職不會更換基本職業，而是在原職業上擴增分支；每 10 級開放一階，最多 10 階。PvP 戰前可查看對手資料，再選「對戰」或「取消」。
 
-- "/giveaway create"：建立新的抽獎活動。
+Changing class does not replace the base class; it extends branches on the original class. A new tier unlocks every 10 levels, up to 10 tiers. Before PvP, the opponent's info can be viewed, then choose "Battle" or "Cancel".
 
-功能特色：
+### 歡迎／離開 / Welcome & Leave
 
-- 透過按鈕參加抽獎。
-- 支援分頁查看完整參加名單。
-- 活動結束後自動公布得獎者。
-- 原抽獎訊息會顯示得獎名單。
-- 管理員可透過按鈕重新抽獎。
-- 同一場抽獎中，每位得主最多中獎一次。
+```
+/welcome set                # 設定歡迎與離開通知頻道
+/welcome remove             # 停用通知
+/welcome set_color welcome 0x00BFFF   # 自訂 Embed 顏色
+/welcome set_image leave https://...  # 自訂 Embed 圖片
+```
 
-自助身分組
+### 工單 / Ticket
 
-指令：
+```
+/ticket setup               # 設定工單類別與支援身分組
+/ticket panel               # 發布工單面板
+```
 
-- "/rolebutton create"：建立自助身分組按鈕。
-- "/rolebutton remove"：移除指定自助身分組面板。
+使用者可開立私密工單，關閉或刪除工單時會將日誌送至 Webhook。
 
-功能特色：
+Users can open private tickets; closing or deleting a ticket sends a log to the webhook.
 
-- 成員可透過按鈕自行領取身分組。
-- 需要管理身分組權限。
-- 不允許開放具有管理權限的身分組供一般成員領取。
+### 邀請 / Invites
 
-工單系統（Ticket）
+```
+/invites check              # 查看自己的邀請統計
+/invites bonus @成員 次數    # 增加獎勵邀請次數
+/invites fake @成員 次數     # 標記無效邀請
+/invites left @成員 次數     # 標記離開的邀請
+/invites regular @成員 次數  # 設定普通邀請次數
+/invites leaderboard        # 邀請排行榜
+```
 
-指令：
+### 抽獎 / Giveaway
 
-- "/ticket setup"：設定工單支援人員。
-- "/ticket panel"：發布工單開單面板。
+```
+/giveaway create 獎品 結束時間  # 建立按鈕參加的抽獎
+/giveaway list                # 列出已完成並公布的抽獎
+/giveaway reroll 抽獎 ID       # 重新抽獎（排除目前與歷史得主）
+```
 
-功能特色：
+參加後按鈕會變成紅色「✓ 已參加」；重抽會排除歷史得主，並將新得主送至 Webhook 日誌。
 
-- 自動建立私密文字頻道。
-- 僅允許開單者及授權支援人員查看。
-- 每位成員同時只能持有一張開啟中的工單。
-- 關閉工單後刪除對應頻道。
+After joining, the button turns red "✓ Joined". Reroll excludes historical winners and sends the new winner to the webhook log.
 
-邀請統計系統
+### 自助身分組 / Role Button
 
-指令：
+```
+/rolebutton create @身分組 [頻道]   # 建立身分組按鈕面板
+/rolebutton remove 訊息 ID           # 移除身分組按鈕面板
+```
 
-- "/invites check"：查詢個人邀請統計。
-- "/invites leaderboard"：查看邀請排行榜。
-- "/invites bonus"：調整額外邀請數。
-- "/invites fake"：調整無效邀請數。
-- "/invites left"：調整已離開成員統計。
-- "/invites regular"：手動調整一般邀請數。
+每個身分組顯示「✅ 取得身份組」與「❌ 移除身份組」按鈕，使用者可自行領取或移除。
 
-邀請統計限制與初始化
-
-- 首次啟動時，以仍有效的邀請碼使用次數建立歷史基準。
-- Discord 無法將已刪除或過期的邀請碼，以及 Vanity Invite，追溯歸屬至特定成員。
-- 對於無法回溯的歷史數據，可透過 "/invites regular" 手動補正。
-
----
-
-04｜資料儲存與持久化架構
-
-所有機器人設定、資料庫及執行日誌集中管理，統一存放於專案目錄。
-
-資料夾結構
-
-專案根目錄/
-│
-├── main.py
-├── requirements.txt
-├── .env
-│
-├── data/
-│   └── bot/
-│       ├── antinuke.sqlite3
-│       ├── rpg.sqlite3
-│       ├── features.sqlite3
-│       ├── community.sqlite3
-│       ├── webhook_config.json
-│       ├── welcome_config.json
-│       └── presence_config.json
-│
-└── logs/
-    ├── bot.log
-    └── archive/
-
-資料庫用途
-
-檔案| 儲存內容
-"antinuke.sqlite3"| 反核爆設定與監控資料
-"rpg.sqlite3"| 角色、背包、裝備、伺服器 RPG 設定
-"features.sqlite3"| 抽獎名單、得主紀錄、自助身分組面板
-"community.sqlite3"| 工單設定、邀請統計
-"webhook_config.json"| 各伺服器日誌 Webhook 設定
-"welcome_config.json"| 歡迎及離開通知頻道設定
-"presence_config.json"| 機器人狀態設定
-"bot.log"| 機器人執行及錯誤日誌
-
-資料保留與遷移
-
-- 所有重要資料均保存於專案目錄。
-- 停止或重新啟動 Bot 不會清除既有資料。
-- 舊版資料會在啟動時自動遷移至統一資料夾。
-- 既有 SQLite 資料會予以保留。
-- 執行日誌採輪替保存機制，避免單一日誌檔案無限制增長。
-- 遷移的舊版日誌會保存在 "logs/archive/"。
-
-注意： 刪除伺服器檔案、重裝容器或更換部署環境前，請先備份整個 "data/bot/" 及需要保留的日誌。
+Each role panel shows "✅ Get Role" and "❌ Remove Role" buttons; users can claim or remove roles themselves.
 
 ---
 
-05｜Pterodactyl 部署設定
+## 09｜各功能模組介紹 / Feature Modules
 
-本專案支援 Pterodactyl Panel 部署，適合長時間運行的 Discord Bot 主機。
-
-假設專案放置於：
-
-/home/container/花千月/
-
-請於 Startup Variables 設定：
-
-APP PY FILE=花千月/main.py
-REQUIREMENTS FILE=花千月/requirements.txt
-
-部署注意事項
-
-1. 確認專案路徑與啟動檔名稱正確。
-2. 確認 "requirements.txt" 存在。
-3. 在執行環境中正確設定 "DISCORD_TOKEN"。
-4. 確認容器具備資料夾及 SQLite 寫入權限。
-5. 確保只啟動一個 "main.py" 程序。
-6. 更新程式後重新啟動，讓新版本生效。
-
-重要： ".env"、Discord Token 及 Webhook URL 均屬於敏感資訊，禁止提交至公開 GitHub Repository。
+| 模組 / Module | 主要職責 / Main Responsibility |
+|---|---|
+| `bot.py` | Bot 核心：初始化模組、註冊指令與事件、啟動／關閉處理 |
+| `main.py` | 進入點，呼叫 `bot.main()` |
+| `i18n.py` | 多語言翻譯管理，支援伺服器與使用者語言偏好 |
+| `ui_helpers.py` | 統一 Embed、顏色與 UI 輔助函式 |
+| `antinuke.py` | 反核爆監控與安全面板 |
+| `community_features.py` | 工單、邀請統計 |
+| `rpg_features.py` | RPG 冒險、裝備、對戰、轉職分支 |
+| `giveaway_system.py` | 抽獎、參與者、重抽、倒數與持久化 |
+| `reaction_roles.py` | 自助身分組按鈕面板 |
+| `welcome_leave.py` | 成員歡迎／離開通知 |
+| `message_logs.py` | 訊息編輯與刪除日誌 |
+| `command_logs.py` | 指令使用紀錄（敏感資訊遮蔽） |
+| `say_webhook.py` | Say 指令，以臨時 Webhook 發送訊息 |
 
 ---
 
-06｜安全性與維護建議
+## 10｜中英文切換說明 / Language Switching (zh-TW / en-US)
 
-為確保機器人長期穩定運行，建議遵循以下原則：
+機器人內建 `i18n` 多語言系統，預設語言為英文 (`en-US`)，支援繁體中文 (`zh-TW`)。
 
-- 定期備份 "data/bot/"。
-- 妥善保管 Discord Bot Token。
-- 避免將 Webhook URL 暴露於公開程式碼。
-- 定期檢查 "logs/bot.log"，排查異常及錯誤。
-- 更新套件時確認相容性。
-- 部署前確認 Discord 權限及身分組順位。
-- 修改資料庫結構前，先備份既有 SQLite 檔案。
-- 不要同時執行多個相同 Bot 實例。
+The bot has a built-in `i18n` multilingual system. Default language is English (`en-US`); Traditional Chinese (`zh-TW`) is supported.
 
----
+### 語言優先順序 / Language Priority
 
-07｜專案特色總結
+1. 使用者個人偏好語言（若有設定）。
+2. 伺服器預設語言。
+3. 預設語言 `en-US`。
 
-系統| 核心功能
-管理系統| 管理指令、操作日誌、資訊查詢
-Anti-Nuke| 高風險操作偵測及即時警報
-RPG| 職業、升級、轉職分支、裝備、附魔、PvP 對戰
-PVE| 探索、地城及冒險挑戰（戰鬥回合、暴擊、缺卡敘事）
-PvP| 玩家自主 1v1 對戰（戰前查看對手、對戰／取消）
-Welcome| 成員加入及離開通知
-Giveaway| 按鈕抽獎、名單及重新抽獎（重抽排除歷史得主、參加後紅色已參加按鈕）
-Role Button| 自助身分組管理
-Ticket| 私密工單及支援人員管理（開單／關閉／刪除皆送日誌 Webhook）
-Invites| 邀請統計及排行榜
-Storage| SQLite 資料持久化
-Deployment| Windows、Linux、Pterodactyl
+1. User's preferred language (if set).
+2. Guild default language.
+3. Default language `en-US`.
 
-一個 Bot，整合完整伺服器管理與社群生態。
+### 切換語言 / Switching Language
 
-以單一入口、集中式資料管理及模組化功能為核心，讓伺服器管理、成員互動與 RPG 娛樂系統在同一個 Discord Bot 中完整運作。
+```
+/language zh-TW    # 設定伺服器預設語言為繁體中文
+/language en-US    # 設定伺服器預設語言為英文
+```
+
+需要 `Manage Server` 權限。翻譯檔位於 `locales/zh-TW.json` 與 `locales/en-US.json`。
+
+Requires `Manage Server` permission. Translation files are at `locales/zh-TW.json` and `locales/en-US.json`.
 
 ---
 
-## 08｜新功能說明
+## 11｜部署教學 / Deployment
 
-### 抽獎（Giveaway）
-- **參加後變紅色按鈕**：點擊「參加抽獎」成功後，按鈕會變成紅色的「✓ 已參加」狀態，提示已報名。
-- **重抽排除歷史得主**：重新抽獎時會同時排除「目前得主」與「歷史得主」，避免重複中獎；若沒有尚未中獎的參加者，會提示無可供重抽的人。
-- **重抽日誌**：重抽會將新得主記錄並送至伺服器設定的 Webhook 日誌。
+### Windows
 
-### 工單（Ticket）
-- **開單／關閉／刪除皆送日誌**：誰建立工單、誰關閉並刪除工單，都會送一則日誌到 Webhook，包含操作者、工單用戶與頻道資訊。
+1. 安裝 Python 3.10+。
+2. `pip install -r requirements.txt`。
+3. 建立 `.env` 並填入 `DISCORD_TOKEN`。
+4. `python main.py`。
 
-### RPG 冒險系統
-- **轉職改為分支擴增**：轉職不再更換基本職業，而是在原先選的職業上擴增更多分支（例如戰士可進階為狂戰士、盾衛…），每 10 級開放一階，最多 10 階，基本職業保持不變。
-- **伺服器 RPG 設定新增怪物出生冷卻**：管理員可在 `/rpg-admin` 調整經驗倍率、金幣倍率、怪物等級調整，以及「怪物出生冷卻（分鐘）」，0 分鐘代表關閉冷卻。
-- **PvP 戰前查看對手**：發起 PvP 時會先顯示對手的名字、職業、分支、等級與金幣，對手可在 3 分鐘內點「對戰」接受，或點「取消」拒絕。
-- **戰鬥動畫/敘事加強**：PvE 與 PvP 戰鬥都會以回合制敘事呈現，包含暴擊、缺卡（攻擊落空）、剩餘血量等描述。
-- **初始 /rpg 面板公開**：`/rpg` 開啟的冒險者公會面板預設為公開訊息（非僅自己可見），方便隊友參考；操作按鈕仍僅限角色持有者使用。
+### Linux
+
+1. 安裝 Python 3.10+ 與 `pip`。
+2. `pip install -r requirements.txt`。
+3. 建立 `.env` 並填入 `DISCORD_TOKEN`。
+4. `python main.py`（建議搭配 `systemd` 或 `tmux` 讓 Bot 常駐）。
+
+### Pterodactyl
+
+1. 建立伺服器並選擇 Python 複製庫（Egg）。
+2. 上傳專案檔案，不包含 `.env`、`data/`、`logs/` 與 `__pycache__/`。
+3. 在控制台的 Environment Variables 新增 `DISCORD_TOKEN`。
+4. 啟動伺服器，啟動命令為 `python main.py`。
+5. 確認容器對 `data/bot/` 與 `logs/` 具有寫入權限。
+
+### 部署注意事項 / Deployment Notes
+
+- 確認 `requirements.txt` 存在。
+- 正確設定 `DISCORD_TOKEN`。
+- 容器需對 `data/bot/` 與 `logs/` 具有資料夾及 SQLite 寫入權限。
+- 確保只啟動一個 `main.py` 程序，避免重複登入。
+- 更新程式後重新啟動 Bot，讓新版本生效。
+- `.env`、Discord Token 及 Webhook URL 均屬敏感資訊，禁止提交至公開 GitHub Repository。
+
+- Confirm `requirements.txt` exists.
+- Set `DISCORD_TOKEN` correctly.
+- The container must have folder and SQLite write permission for `data/bot/` and `logs/`.
+- Ensure only one `main.py` process runs to avoid duplicate logins.
+- Restart the Bot after code updates for the new version to take effect.
+- `.env`, Discord Token and Webhook URLs are sensitive information; do not commit to public GitHub repositories.
+
+---
+
+## 12｜常見問題及錯誤排查 / FAQ & Troubleshooting
+
+| 問題 / Issue | 可能原因 / Possible Cause | 解決方案 / Solution |
+|---|---|---|
+| 指令未顯示 | 斜線指令同步需時 | 等待最多一小時；確認已授予 `applications.commands` scope |
+| 無法啟動 | `DISCORD_TOKEN` 未設定 | 檢查 `.env` 是否存在且 Token 正確 |
+| 權限錯誤 | Bot 身分組順位過低或缺權限 | 將 Bot 身分組移至目標上方，並補授對應權限 |
+| 反核爆不警報 | 缺少 `View Audit Log` | 在 Developer Portal 開啟 Server Members Intent，並授予 View Audit Log |
+| 資料庫錯誤 | `data/bot/` 無寫入權限 | 檢查資料夾權限；重啟前備份 SQLite 檔案 |
+| 重啟後資料不見 | SQLite 路徑錯誤或未持久化 | 確認資料儲於 `data/bot/`，且未刪除資料庫檔案 |
+| 日誌未輸出 | 日誌 Webhook URL 無效 | 透過 `/log set` 重新設定有效 Webhook URL |
+
+### 日誌 / Logs
+
+執行日誌儲於 `logs/bot.log`。排查問題時請先檢查此檔案，並避免將 Token 或敏感資訊寫入日誌。
+
+Execution logs are stored at `logs/bot.log`. Check this file first when troubleshooting; never write Token or sensitive information into logs.
+
+---
+
+## 13｜最新更新紀錄 / Changelog
+
+### 最新 / Latest
+
+- 整合所有新功能模組至 `bot.py`，避免重複註冊指令與事件監聽器。
+- 補齊資料庫 Migration：新增 `giveaway_winner_history`、`user_version` 版本追蹤，以及 `idx_giveaways_due`、`idx_giveaways_unannounced` 等索引。
+- 定義 `_add_column_if_missing`，安全地為既有資料庫補齊缺欄位，不會清空資料。
+- 初始化 `say.sqlite3`（`say_webhook_usage`），使資料庫結構與程式碼一致。
+- 移除重複的 `on_message_delete` 與未使用的死碼，統一錯誤處理。
+- 重寫 `README.md`，以繁體中文／英文雙語說明全部功能與部署。
+
+- Integrated all feature modules into `bot.py`, avoiding duplicate command and event-listener registration.
+- Completed database Migration: added `giveaway_winner_history`, `user_version` tracking, and indexes such as `idx_giveaways_due`, `idx_giveaways_unannounced`.
+- Defined `_add_column_if_missing` to safely add missing columns to existing databases without clearing data.
+- Initialized `say.sqlite3` (`say_webhook_usage`) so the database schema matches the code.
+- Removed duplicate `on_message_delete` and dead code; unified error handling.
+- Rewrote `README.md` with full Traditional Chinese / English documentation.
+
+---
+
+## 授權 / License
+
+本專案採用 MIT License 授權。請參閱 `LICENSE` 檔案（如有）。
+
+This project is licensed under the MIT License. See the `LICENSE` file (if present).
+
+> 提醒：請勿將 `.env`、`Discord Token` 或 Webhook URL 提交至版本控制。`.gitignore` 已設定忽略 `.env`、`data/`、`logs/` 與 `__pycache__/`。
+
+> Reminder: Do not commit `.env`, Discord Token, or Webhook URLs to version control. `.gitignore` is set to ignore `.env`, `data/`, `logs/` and `__pycache__/`.

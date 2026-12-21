@@ -22,6 +22,13 @@ from dotenv import load_dotenv
 from antinuke import initialize_antinuke_database, register_antinuke
 from community_features import register_community_features
 from rpg_features import initialize_rpg_database, register_rpg_features
+from i18n import TranslationManager
+from giveaway_system import GiveawayManager
+from reaction_roles import RolePanelManager
+from welcome_leave import WelcomeLeaveManager
+from message_logs import MessageLogsManager
+from command_logs import CommandLogsManager
+from say_webhook import handle_say_webhook, initialize_say_database, MAX_MESSAGE_LENGTH
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -90,6 +97,10 @@ def rpg_database_path() -> Path:
 
 def giveaway_database_path() -> Path:
     return bot_data_path() / "features.sqlite3"
+
+
+def say_database_path() -> Path:
+    return bot_data_path() / "say.sqlite3"
 
 
 def community_database_path() -> Path:
@@ -414,6 +425,23 @@ def migrate_legacy_layout(logger: logging.Logger) -> None:
     logger.info("Consolidated legacy files under the single bot layout")
 
 
+def _add_column_if_missing(
+    connection: sqlite3.Connection, table: str, column: str, definition: str
+) -> None:
+    """若資料表缺少指定欄位，則以 ALTER TABLE 新增（安全 migration）。
+
+    僅在欄位不存在時變更結構，避免重複建立欄位並保留既有資料。
+    """
+    existing = {
+        row[1]
+        for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+    }
+    if column not in existing:
+        connection.execute(
+            f'ALTER TABLE {table} ADD COLUMN {column} {definition}'
+        )
+
+
 def initialize_giveaway_database() -> None:
     path = giveaway_database_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -434,6 +462,14 @@ def initialize_giveaway_database() -> None:
             )
             """
         )
+        # Add missing columns for existing databases (migration)
+        _add_column_if_missing(connection, "giveaways", "description", "TEXT")
+        _add_column_if_missing(connection, "giveaways", "participant_count", "INTEGER NOT NULL DEFAULT 0")
+        _add_column_if_missing(connection, "giveaways", "notification_channel_id", "INTEGER")
+        _add_column_if_missing(connection, "giveaways", "notify_role_id", "INTEGER")
+        _add_column_if_missing(connection, "giveaways", "custom_notification_message", "TEXT")
+        _add_column_if_missing(connection, "giveaways", "notification_sent", "INTEGER DEFAULT 0")
+        _add_column_if_missing(connection, "giveaways", "ended_at", "REAL")
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS giveaway_entries (
@@ -454,6 +490,7 @@ def initialize_giveaway_database() -> None:
             )
             """
         )
+        _add_column_if_missing(connection, "role_panels", "emoji", "TEXT NOT NULL DEFAULT ''")
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS giveaway_winner_history (
@@ -463,6 +500,7 @@ def initialize_giveaway_database() -> None:
             )
             """
         )
+        _add_column_if_missing(connection, "giveaway_winner_history", "reroll_count", "INTEGER DEFAULT 0")
         connection.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_giveaways_due
@@ -553,6 +591,7 @@ def create_bot() -> commands.Bot:
     initialize_rpg_database(rpg_database_path())
     initialize_antinuke_database(bot_data_path() / "antinuke.sqlite3")
     initialize_giveaway_database()
+    initialize_say_database(say_database_path())
 
     intents = discord.Intents.default()
     intents.members = True
@@ -681,6 +720,36 @@ def create_bot() -> commands.Bot:
             embed,
         )
 
+    # 初始化新模組（send_log 已定義後可使用）
+    i18n_manager = TranslationManager(bot_data_path() / "features.sqlite3")
+    giveaway_manager = GiveawayManager(
+        database_path=giveaway_database_path(),
+        client=client,
+        t=i18n_manager,
+        send_log_callback=send_log,
+    )
+    role_panel_manager = RolePanelManager(
+        database_path=giveaway_database_path(),
+        client=client,
+        t=i18n_manager,
+        send_log_callback=send_log,
+    )
+    welcome_leave_manager = WelcomeLeaveManager(
+        database_path=community_database_path(),
+        client=client,
+        t=i18n_manager,
+    )
+    message_logs_manager = MessageLogsManager(
+        database_path=bot_data_path() / "message_logs.sqlite3",
+        send_log_callback=send_log,
+        t=i18n_manager,
+    )
+    command_logs_manager = CommandLogsManager(
+        database_path=bot_data_path() / "command_logs.sqlite3",
+        send_log_callback=send_log,
+        t=i18n_manager,
+    )
+
     async def send_log_to_webhook(
         url: str | None,
         embed: discord.Embed,
@@ -805,21 +874,6 @@ def create_bot() -> commands.Bot:
         await send_welcome(member, joined=False)
 
     @client.event
-    async def on_message_delete(message: discord.Message) -> None:
-        if message.guild is None or message.author.bot:
-            return
-        await send_log(
-            message.guild.id,
-            make_log_embed(
-                "訊息已刪除",
-                f"作者：{_user_label(message.author)}\n"
-                f"頻道：{message.channel.name}\n"
-                f"訊息 ID：`{message.id}`\n"
-                "為保護隱私，不記錄訊息內容。",
-            ),
-        )
-
-    @client.event
     async def on_message_edit(
         before: discord.Message, after: discord.Message
     ) -> None:
@@ -829,14 +883,42 @@ def create_bot() -> commands.Bot:
             or not message_edit_has_changed(before, after)
         ):
             return
+        # 使用新模組記錄訊息編輯（包含內容）
+        try:
+            await message_logs_manager.log_message_edit(
+                before.guild, before, after, editor=None
+            )
+        except Exception:
+            logger.exception("Failed to log message edit")
+        # 也發送舊式日誌
         await send_log(
             before.guild.id,
             make_log_embed(
                 "訊息已編輯",
                 f"作者：{_user_label(before.author)}\n"
                 f"頻道：{before.channel.name}\n"
-                f"訊息 ID：`{before.id}`\n"
-                "為保護隱私，不記錄訊息內容。",
+                f"訊息 ID：`{before.id}`",
+            ),
+        )
+
+    @client.event
+    async def on_message_delete(message: discord.Message) -> None:
+        if message.guild is None or message.author.bot:
+            return
+        # 使用新模組記錄訊息刪除（包含內容）
+        try:
+            await message_logs_manager.log_message_delete(
+                message.guild, message, deleter=None
+            )
+        except Exception:
+            logger.exception("Failed to log message delete")
+        await send_log(
+            message.guild.id,
+            make_log_embed(
+                "訊息已刪除",
+                f"作者：{_user_label(message.author)}\n"
+                f"頻道：{message.channel.name}\n"
+                f"訊息 ID：`{message.id}`",
             ),
         )
 
@@ -1451,21 +1533,7 @@ def create_bot() -> commands.Bot:
             ephemeral=True,
         )
 
-    @client.tree.command(name="say", description="讓機器人說一句話")
-    @app_commands.default_permissions(manage_messages=True)
-    @app_commands.checks.has_permissions(manage_messages=True)
-    @app_commands.describe(message="要說的內容")
-    async def say(interaction: discord.Interaction, message: str) -> None:
-        if len(message) > 2000:
-            await interaction.response.send_message(
-                "訊息長度不可超過 2000 個字元。",
-                ephemeral=True,
-            )
-            return
-        await interaction.response.send_message(
-            message,
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+
 
     @client.tree.command(name="info", description="顯示機器人資訊")
     async def info(interaction: discord.Interaction) -> None:
@@ -1608,6 +1676,128 @@ def create_bot() -> commands.Bot:
             make_log_embed=make_log_embed,
             admin_command_name="admin",
         )
+
+    # 指令由 bot.py 集中註冊（下方各區段），避免與 giveaway_system / reaction_roles /
+    # welcome_leave 重複註冊而導致 CommandAlreadyRegistered；模組實例仍會
+    # 在建構式中初始化各自的資料表（資料層整合）。
+
+    # 註冊 /language 指令
+    @client.tree.command(name="language", description="設定機器人語言")
+    @app_commands.describe(
+        language="選擇語言：zh-TW 或 en-US"
+    )
+    async def language_command(
+        interaction: discord.Interaction,
+        language: str | None = None,
+    ) -> None:
+        guild_id = interaction.guild_id
+        user_id = interaction.user.id
+
+        if language is not None:
+            if language not in ("zh-TW", "en-US"):
+                await interaction.response.send_message(
+                    "請選擇有效的語言：zh-TW 或 en-US。",
+                    ephemeral=True,
+                )
+                return
+            try:
+                i18n_manager.set_guild_language(guild_id, language)
+            except (ValueError, TypeError):
+                await interaction.response.send_message(
+                    "無效的語言設定。",
+                    ephemeral=True,
+                )
+                return
+            await interaction.response.send_message(
+                f"伺服器預設語言已設定為：{i18n_manager.get_language_name(language)}。",
+                ephemeral=True,
+            )
+            return
+
+        # 顯示語言選擇介面
+        current_lang = i18n_manager.get_guild_language(guild_id) if guild_id else "en-US"
+        embed = discord.Embed(
+            title="🌐 Language Settings / 語言設定",
+            description=f"目前語言：{i18n_manager.get_language_name(current_lang)}",
+            color=discord.Color.from_rgb(138, 43, 226),
+        )
+
+        class LanguageSelectView(discord.ui.View):
+            def __init__(self):
+                super().__init__(timeout=120)
+
+            @discord.ui.button(
+                label="🇹🇼 繁體中文",
+                style=discord.ButtonStyle.primary,
+                custom_id="language:zh-TW",
+            )
+            async def zh_button(self, interaction, button):
+                if guild_id is None:
+                    await interaction.response.send_message("此指令只能在伺服器中使用。", ephemeral=True)
+                    return
+                i18n_manager.set_guild_language(guild_id, "zh-TW")
+                await interaction.response.send_message(
+                    "語言已切換為：繁體中文",
+                    ephemeral=True,
+                )
+
+            @discord.ui.button(
+                label="🇺🇸 English",
+                style=discord.ButtonStyle.secondary,
+                custom_id="language:en-US",
+            )
+            async def en_button(self, interaction, button):
+                if guild_id is None:
+                    await interaction.response.send_message("此指令只能在伺服器中使用。", ephemeral=True)
+                    return
+                i18n_manager.set_guild_language(guild_id, "en-US")
+                await interaction.response.send_message(
+                    "Language changed to: English",
+                    ephemeral=True,
+                )
+
+        await interaction.response.send_message(embed=embed, view=LanguageSelectView(), ephemeral=True)
+
+    # 註冊 Say 指令（使用 Webhook）
+    @client.tree.command(name="say", description="讓機器人以網路鉤子方式發送訊息")
+    @app_commands.default_permissions(manage_messages=True)
+    @app_commands.checks.has_permissions(manage_messages=True)
+    @app_commands.describe(
+        message="要發送的內容",
+        channel="發送頻道（預設為當前頻道）",
+        display_name="顯示名稱",
+        avatar_url="頭像網址",
+    )
+    async def say_command(
+        interaction: discord.Interaction,
+        message: str,
+        channel: discord.TextChannel | None = None,
+        display_name: str | None = None,
+        avatar_url: str | None = None,
+    ) -> None:
+        if len(message) > MAX_MESSAGE_LENGTH:
+            await interaction.response.send_message(
+                "訊息長度不可超過 2000 個字元。",
+                ephemeral=True,
+            )
+            return
+
+        guild_id = interaction.guild_id
+        user_id = interaction.user.id
+
+        await handle_say_webhook(
+            interaction=interaction,
+            message=message,
+            channel=channel,
+            display_name=display_name,
+            avatar_url=avatar_url,
+            t=i18n_manager,
+            guild_id=guild_id,
+            user_id=user_id,
+        )
+
+    # 更新指令錯誤處理
+    # （原有的 on_app_command_error 已在 create_bot 內定義，保持不變）
 
     return client
 

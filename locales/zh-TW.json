@@ -1,0 +1,460 @@
+{
+  "language": {
+    "name": "繁體中文",
+    "code": "zh-TW"
+  },
+  "common": {
+    "title": "機器人",
+    "success": "✅ 成功",
+    "error": "❌ 錯誤",
+    "warning": "⚠️ 警告",
+    "info": "ℹ️ 資訊",
+    "confirm": "✅ 確認",
+    "cancel": "❌ 取消",
+    "close": "🔒 關閉",
+    "delete": "🗑️ 刪除",
+    "unknown": "未知",
+    "administrator": "管理員",
+    "moderator": "管理員",
+    "user": "使用者",
+    "channel": "頻道",
+    "time": "時間",
+    "date": "日期",
+    "server": "伺服器",
+    "member": "成員",
+    "role": "身分組",
+    "message": "訊息",
+    "command": "指令",
+    "permission": "權限",
+    "missing_permission": "你缺少必要權限：{permissions}",
+    "bot_owner_only": "只有機器人擁有者可以使用這個指令。",
+    "guild_only": "此指令只能在伺服器中使用。",
+    "loading": "處理中...",
+    "completed": "已完成",
+    "failed": "失敗",
+    "cancelled": "已取消",
+    "no_results": "沒有找到結果",
+    "pagination": "第 {page} / {total} 頁",
+    "previous": "上一頁",
+    "next": "下一頁"
+  },
+  "help": {
+    "title": "指令列表",
+    "description": "查看此機器人的可用指令",
+    "common": "常用指令",
+    "moderation": "管理與防護",
+    "giveaway": "抽獎系統",
+    "role": "身分組系統",
+    "ticket": "工單系統",
+    "welcome": "歡迎與退出",
+    "language": "語言設定",
+    "log": "日誌系統",
+    "say": "廣播訊息",
+    "ping": "查看連線延遲",
+    "info": "查看機器人資訊",
+    "status": "設定機器人狀態（僅機器人擁有者）"
+  },
+  "commands": {
+    "ping": {
+      "name": "ping",
+      "description": "確認機器人是否在線",
+      "response": "🏓 Pong！延遲：{latency} ms"
+    },
+    "info": {
+      "name": "info",
+      "description": "顯示機器人資訊",
+      "title": "機器人資訊",
+      "description_text": "{bot} 已成功登入。",
+      "name_field": "名稱",
+      "latency_field": "延遲"
+    },
+    "say": {
+      "name": "say",
+      "description": "讓機器人以網路鉤子方式發送訊息",
+      "message_param": "要發送的內容",
+      "channel_param": "發送頻道",
+      "name_param": "顯示名稱",
+      "avatar_param": "頭像網址",
+      "success": "訊息已發送。",
+      "error": "發送訊息失敗。",
+      "missing_webhook_permission": "Bot 需要「管理網路鉤子」權限才能使用此指令。",
+      "webhook_create_failed": "無法建立網路鉤子。",
+      "send_failed": "訊息發送失敗：{error}",
+      "cleanup_failed": "網路鉤子清理失敗：{error}"
+    },
+    "log": {
+      "name": "log",
+      "description": "設定伺服器 Webhook 日誌",
+      "set": {
+        "name": "set",
+        "description": "設定此伺服器的日誌 Webhook",
+        "success": "已設定此伺服器的日誌 Webhook。網址已儲存在本機設定檔中。",
+        "modal_title": "Webhook 設定",
+        "url_label": "Webhook 網址",
+        "url_placeholder": "https://discord.com/api/webhooks/..."
+      },
+      "test": {
+        "name": "test",
+        "description": "傳送測試日誌",
+        "success": "測試日誌已成功傳送。",
+        "failure": "測試日誌傳送失敗，請確認 Webhook 是否仍有效。",
+        "not_set": "尚未設定日誌 Webhook，請先使用 `/log set`。"
+      },
+      "remove": {
+        "name": "remove",
+        "description": "移除此伺服器的日誌 Webhook",
+        "success": "已移除此伺服器的日誌 Webhook。",
+        "not_set": "此伺服器目前沒有設定日誌 Webhook。",
+        "failure": "移除設定失敗，請檢查機器人資料夾的寫入權限。"
+      }
+    },
+    "status": {
+      "name": "status",
+      "description": "設定機器人的狀態與活動",
+      "success": "機器人狀態已更新，並會在重新連線後保留。",
+      "activity_too_long": "活動文字不可超過 128 個字元。",
+      "visibility": "機器人顯示的狀態",
+      "activity": "顯示的遊戲／活動文字；留空可清除",
+      "online": "線上",
+      "idle": "閒置",
+      "dnd": "請勿打擾",
+      "invisible": "隱身"
+    },
+    "language": {
+      "name": "language",
+      "description": "設定機器人語言",
+      "title": "🌐 Language Settings / 語言設定",
+      "current": "目前語言：{language}",
+      "changed": "語言已切換為：{language}",
+      "server_set": "伺服器預設語言已設定為：{language}",
+      "server_current": "目前伺服器語言：{language}",
+      "buttons": {
+        "zh-TW": "🇹🇼 繁體中文",
+        "en-US": "🇺🇸 English"
+      }
+    }
+  },
+  "giveaway": {
+    "title": "🎉 抽獎",
+    "group_name": "giveaway",
+    "group_description": "建立並管理自動抽獎",
+    "create": {
+      "name": "create",
+      "description": "建立按鈕參加的自動抽獎",
+      "prize_param": "抽獎獎品",
+      "duration_param": "抽獎時間（分鐘，1 到 10080）",
+      "winners_param": "中獎人數（1 到 20 人）",
+      "channel_param": "發布頻道",
+      "notification_channel_param": "通知頻道",
+      "notify_role_param": "通知身分組",
+      "custom_message_param": "自訂通知訊息",
+      "success": "抽獎已建立：{jump_url}",
+      "error_too_long": "獎品名稱需為 1 到 100 個字元。",
+      "error_guild": "請在伺服器的文字頻道中建立抽獎。",
+      "error_failed": "抽獎建立失敗，請稍後再試。",
+      "error_message_save": "抽獎訊息已發出，但資料儲存失敗；已嘗試停用按鈕，請檢查機器人日誌。",
+      "error_permission": "抽獎建立失敗，請確認 Bot 有頻道發言權限。"
+    },
+    "list": {
+      "name": "list",
+      "description": "列出本伺服器已完成並公布的抽獎",
+      "title": "{guild_name}｜已完成抽獎",
+      "none": "本伺服器目前沒有已完成且已公布的抽獎。",
+      "entry": "• `{id}` — {prize}（得主 {count} 人，結束 {time}）"
+    },
+    "reroll": {
+      "name": "reroll",
+      "description": "重新抽出已完成且已公布抽獎的得主",
+      "giveaway_id_param": "要重新抽獎的抽獎 ID（見 /giveaway list）",
+      "success": "已重新抽出並公布新得主。",
+      "error_not_found": "找不到已完成且已公布的本伺服器抽獎。",
+      "error_expired": "這個重抽按鈕已過期，請使用最新的抽獎結果訊息。",
+      "error_no_eligible": "沒有尚未中獎的參加者可供重抽。",
+      "error_invalid_id": "抽獎 ID 格式無效。",
+      "error_permission": "只有具備「管理伺服器」權限的成員可以重新抽獎。"
+    },
+    "embed": {
+      "title": "🎉 抽獎",
+      "description": "{description}",
+      "info_title": "📋 相關資訊",
+      "host": "👤 發起者：{host}",
+      "prize": "🎁 獎項：{prize}",
+      "winners": "🏆 獲獎者數量：{count}",
+      "participants": "👥 參與人數：{count}",
+      "ends_at": "🕒 開獎時間：{time}",
+      "countdown": "⏳ 倒數時間：{time}",
+      "footer": "抽獎 ID：{id}"
+    },
+    "buttons": {
+      "join": "🎉 參與人數 ({count})",
+      "participants": "ℹ️ 查看參與者",
+      "reroll": "🔄 重抽",
+      "end": "🟥 結束抽獎",
+      "joined": "✅ 已參加",
+      "joined_disabled": "✅ 已參加"
+    },
+    "join": {
+      "success": "你已參加抽獎。",
+      "already": "你已經參加這個抽獎了。",
+      "closed": "這個抽獎已經結束或無法參加。",
+      "not_found": "找不到這個抽獎。",
+      "error": "參加抽獎失敗，請稍後再試。"
+    },
+    "participants_view": {
+      "title": "抽獎參加者（{total}）",
+      "none": "目前沒有參加者。",
+      "footer": "第 {page} / {total} 頁",
+      "prev": "上一頁",
+      "next": "下一頁",
+      "error_not_found": "找不到這個抽獎的參加名單。",
+      "error_load": "讀取參加名單失敗，請稍後再試。"
+    },
+    "end": {
+      "title": "🏁 抽獎已提前結束",
+      "description": "參加人數：{count}\n得主：{winners}",
+      "no_winners": "沒有參加者",
+      "permission": "只有具備「管理伺服器」權限的成員可以結束抽獎。",
+      "not_found": "找不到這個抽獎。",
+      "already_ended": "這個抽獎已經結束。",
+      "success": "抽獎已結束，得主如下：",
+      "not_enough": "參加人數不足，無法抽獎。"
+    },
+    "reroll_button": {
+      "title": "🔄 重新抽獎",
+      "description": "已重新抽出新的得主。",
+      "no_eligible": "沒有尚未中獎的參加者可供重抽。",
+      "announcement": "🎉「{prize}」抽獎結果：恭喜 {winners}！"
+    },
+    "worker": {
+      "title": "🎉 抽獎結果",
+      "footer": "抽獎 ID：{id}",
+      "ended_content": "抽獎已結束，得主如下：",
+      "no_participants": "本次抽獎沒有參加者。",
+      "winners_label": "得主：",
+      "log_title": "抽獎已結束",
+      "log_description": "抽獎 ID：`{id}`\n參加人數：{count}\n中獎人數：{count}",
+      "end_title": "抽賽提前結束",
+      "end_description": "抽獎 ID：`{id}`\n操作者：{user}\n參加人數：{count}\n中獎人數：{count}"
+    },
+    "notification": {
+      "title": "🎉 新抽獎活動",
+      "description": "一個新的抽獎活動已經開始！",
+      "prize": "🎁 獎項：{prize}",
+      "host": "👤 發起者：{host}",
+      "ends_at": "🕒 開獎時間：{time}",
+      "join_button": "前往參加"
+    },
+    "countdown_update": "⏳ 剩餘 {time}"
+  },
+  "reaction_roles": {
+    "group_name": "rolebutton",
+    "group_description": "建立可自行領取／移除的身分組按鈕",
+    "create": {
+      "name": "create",
+      "description": "建立一則身分組按鈕訊息",
+      "role_param": "要設定的身分組",
+      "label_param": "按鈕標籤（保留以供相容，將不再顯示）",
+      "channel_param": "發布頻道",
+      "success": "身分組按鈕已發布：{jump_url}",
+      "error_too_long": "按鈕文字需為 1 到 80 個字元。",
+      "error_not_self_assignable": "此身分組含有管理權限、屬於整合身分組，或不能由使用者自行領取。",
+      "error_bot_permission": "機器人需要「管理身分組」權限，且其最高身分組必須高於要指派的身分組。",
+      "error_guild": "此指令只能在伺服器中使用。",
+      "error_role_channel": "身分組和頻道必須屬於目前的伺服器。",
+      "error_failed": "建立按鈕失敗，請確認 Bot 的頻道權限。",
+      "error_save": "按鈕訊息已建立，但儲存設定失敗；已嘗試停用該按鈕。"
+    },
+    "remove": {
+      "name": "remove",
+      "description": "移除一則身分組按鈕訊息",
+      "message_id_param": "按鈕訊息 ID",
+      "success": "已移除身分組按鈕。",
+      "error_not_found": "找不到這個身分組按鈕設定。",
+      "error_failed": "移除身分組按鈕失敗，請稍後再試。"
+    },
+    "embed": {
+      "title": "身分組",
+      "description": "點擊下方按鈕來領取或移除身分組。",
+      "role_format": "{emoji} **{role_name}**",
+      "footer": "身分組管理"
+    },
+    "buttons": {
+      "add": "✅ 取得身份組",
+      "remove": "❌ 移除身份組"
+    },
+    "role_added": "已為你領取身分組：{role}",
+    "role_removed": "已為你移除身分組：{role}",
+    "role_already_has": "你已經擁有身分組：{role}",
+    "role_not_has": "你並沒有擁有身分組：{role}",
+    "role_error": "處理身分組時發生錯誤，請稍後再試。",
+    "role_not_found": "找不到指定的身分組。",
+    "role_permission": "機器人沒有足夠權限管理此身分組。",
+    "log_title": "按鈕身分組更新",
+    "log_description": "成員：{member}（ID：`{id}`）\n操作：{action}「{role}」"
+  },
+  "ticket": {
+    "group_name": "ticket",
+    "group_description": "設定並建立私密客服工單",
+    "setup": {
+      "name": "setup",
+      "description": "設定支援身分組與工單分類",
+      "staff_role_param": "可以查看及處理工單的支援身分組",
+      "category_param": "工單頻道所在的分類",
+      "success": "工單已設定：支援身分組 {role}，分類 {category}。",
+      "error_failed": "儲存工單設定失敗，請稍後再試。"
+    },
+    "panel": {
+      "name": "panel",
+      "description": "在目前頻道發布開單面板",
+      "title": "需要協助嗎？",
+      "description": "按下按鈕建立只有你與支援人員可見的工單。",
+      "error_setup_first": "請先使用 `/ticket setup` 設定支援身分組。",
+      "error_failed": "發布工單面板失敗，請確認 Bot 有頻道發言權限。",
+      "error_save": "工單面板已發布，但儲存設定失敗。",
+      "success": "工單面板已發布。"
+    },
+    "open": {
+      "title": "🎫 工單已建立",
+      "description": "頻道：{channel}\n請在此描述你需要的協助。",
+      "welcome": "{member}，請在此描述你需要的協助。\n支援人員：{staff}",
+      "error_channel": "目前無法取得 Bot 的伺服器成員資料。",
+      "error_create": "工單頻道建立失敗，請稍後再試。",
+      "error_save": "工單頻道建立後無法儲存資料，已嘗試清理頻道；請聯絡管理員。",
+      "error_message": "工單訊息傳送失敗，已嘗試刪除工單頻道。",
+      "existing": "你已有開啟中的工單：{channel}",
+      "creating": "你的工單正在建立中，請稍後再試。",
+      "permission": "Bot 需要「管理頻道」權限才能建立及刪除工單。",
+      "not_panel": "請在伺服器的工單面板中開單。"
+    },
+    "close": {
+      "title": "🔒 確定要關閉這張工單嗎？",
+      "description": "關閉後將停止一般使用者在此工單內發言。",
+      "confirm": "✅ 確認關閉",
+      "cancel": "❌ 取消操作",
+      "success_title": "🎫 工單已關閉",
+      "success_description": "工單已關閉；管理員可刪除此工單頻道。",
+      "log_title": "工單關閉",
+      "already_closed": "這不是有效的開啟中工單。",
+      "permission": "只有開單者、支援人員或管理員可以關閉工單。",
+      "error_save": "儲存關單狀態失敗，工單未關閉。",
+      "no_staff_role": "無法確認支援人員權限，工單未關閉。",
+      "expired": "確認操作已過期，請重新嘗試。"
+    },
+    "delete": {
+      "title": "⚠️ 確定要永久刪除這張工單嗎？",
+      "description": "此操作可能無法復原，請確認是否繼續。",
+      "confirm": "✅ 確認刪除",
+      "cancel": "❌ 取消操作",
+      "success": "工單已刪除。",
+      "log_title": "工單刪除",
+      "permission": "刪除工單只有具備「管理伺服器」權限的成員可以執行。",
+      "error_save": "儲存刪除狀態失敗，工單未刪除。",
+      "error_delete": "刪除工單頻道失敗，請稍後再試。",
+      "expired": "確認操作已過期，請重新嘗試。"
+    },
+    "view": {
+      "open_button": "開立工單",
+      "close_button": "關閉工單",
+      "delete_button": "刪除工單"
+    },
+    "log": {
+      "open_title": "工單開啟",
+      "open_description": "用戶：{user}\n工單頻道：{channel}\n工單 ID：{id}\n支援人員：{staff}",
+      "close_title": "工單關閉",
+      "close_description": "關閉者：{user}\n原工單用戶：{original_user}\n工單頻道：{channel}\n工單 ID：{id}\n狀態：已關閉（未刪除頻道）",
+      "delete_title": "工單刪除",
+      "delete_description": "刪除者：{user}\n工單 ID：{id}\n時間：{time}"
+    }
+  },
+  "welcome": {
+    "group_name": "welcome",
+    "group_description": "設定歡迎與退出通知",
+    "set": {
+      "name": "set",
+      "description": "設定歡迎訊息頻道",
+      "channel_param": "歡迎訊息發送頻道",
+      "success": "歡迎頻道已設定為：{channel}",
+      "error_failed": "儲存歡迎頻道設定失敗，請稍後再試。"
+    },
+    "remove": {
+      "name": "remove",
+      "description": "移除歡迎訊息頻道設定",
+      "success": "已移除歡迎頻道設定。",
+      "error_not_set": "此伺服器目前沒有設定歡迎頻道。",
+      "error_failed": "移除歡迎頻道設定失敗，請檢查機器人資料夾的寫入權限。"
+    },
+    "embed": {
+      "welcome_title": "🌸 歡迎光臨",
+      "leave_title": "🚪 下次再見",
+      "welcome_description": "歡迎 {user} 加入「{server}」！\n\n祝你在這個伺服器玩得愉快～",
+      "leave_description": "{user} 離開了「{server}」！\n\n有緣再見～",
+      "inviter": "邀請人：{inviter}（代碼 `{code}`）",
+      "footer": "{bot_name} • {time}"
+    },
+    "variables": {
+      "user": "成員 @提及",
+      "username": "成員名稱",
+      "userid": "成員 ID",
+      "server": "伺服器名稱",
+      "member_count": "目前成員數量",
+      "created_at": "帳號建立時間",
+      "joined_at": "加入伺服器時間"
+    },
+    "log": {
+      "join_title": "成員加入",
+      "join_description": "{user} 加入伺服器。",
+      "leave_title": "成員離開",
+      "leave_description": "{user} 離開伺服器。"
+    }
+  },
+  "message_logs": {
+    "edit_title": "✏️ 訊息編輯紀錄",
+    "delete_title": "🗑️ 訊息刪除紀錄",
+    "editor": "編輯者：{user}",
+    "deleter": "刪除者：{user}",
+    "author": "原作者：{user}",
+    "original": "原始內容：{content}",
+    "modified": "修改內容：{content}",
+    "channel": "頻道：{channel}",
+    "message_id": "訊息 ID：`{id}`",
+    "time": "時間：{time}",
+    "editor_unknown": "編輯者：未知",
+    "deleter_unknown": "刪除者：未知",
+    "content_not_recorded": "為保護隱私，不記錄訊息內容。",
+    "no_change": "訊息內容未變更，略過記錄。"
+  },
+  "command_logs": {
+    "title": "📋 指令使用紀錄",
+    "user": "使用者：{user}",
+    "command": "指令：/{command}",
+    "parameters": "參數：{params}",
+    "output": "Bot 輸出：{output}",
+    "result": "執行結果：{result}",
+    "error": "錯誤原因：{error}",
+    "time": "執行時間：{time}",
+    "channel": "頻道：{channel}",
+    "duration": "執行耗時：{duration} ms",
+    "success": "成功",
+    "failure": "失敗",
+    "security_warning": "Token 和密碼不會記錄在日誌中。"
+  },
+  "errors": {
+    "token_missing": "請在專案資料夾的 .env 設定 DISCORD_TOKEN。",
+    "invalid_token": "無效的機器人 Token。",
+    "missing_intent": "Server Members Intent 未啟用。",
+    "database_error": "資料庫操作失敗，請稍後再試。",
+    "http_error": "Discord API 錯誤（HTTP {status}）。",
+    "not_found": "找不到指定資源。",
+    "forbidden": "Bot 沒有足夠權限執行此操作。",
+    "timeout": "操作逾時，請稍後再試。",
+    "unknown": "發生未知錯誤，請稍後再試。"
+  },
+  "confirmation": {
+    "title": "確認操作",
+    "description": "請確認你要執行此操作。",
+    "expired": "確認操作已過期，請重新嘗試。",
+    "already_executed": "此操作已經執行過。",
+    "success": "操作已成功完成。",
+    "cancelled": "操作已取消。"
+  }
+}

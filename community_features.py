@@ -549,20 +549,87 @@ def register_community_features(
                 ephemeral=True,
             )
             return
-        staff_role_id = None
+
+        # 第一階段：顯示確認介面
+        confirm_view = TicketCloseConfirmView(ticket[0], guild.id, channel.id)
+        embed = discord.Embed(
+            title="🔒 確定要關閉這張工單嗎？",
+            description=(
+                "關閉後將停止一般使用者在此工單內發言。"
+                "\n\n"
+                "✅ 確認關閉 執行關閉流程"
+                "\n❌ 取消操作 保留原本工單"
+                "\n\n"
+                "確認介面將在 2 分鐘後失效"
+            ),
+            color=discord.Color.orange(),
+        )
+        await interaction.followup.send(
+            embed=embed,
+            view=confirm_view,
+            ephemeral=True,
+        )
+
+    async def confirm_close_ticket(
+        interaction: discord.Interaction,
+        ticket_id: int,
+        guild_id: int,
+        channel_id: int,
+    ) -> None:
+        """執行工單關閉（確認後）。"""
+        guild = interaction.guild
+        member = interaction.user
+        if guild is None:
+            return
+        channel = guild.get_channel(channel_id)
+        if not isinstance(channel, discord.TextChannel):
+            await interaction.followup.send(
+                "工單頻道已不存在。",
+                ephemeral=True,
+            )
+            return
+
+        try:
+            with closing(
+                sqlite3.connect(database_path, timeout=5)
+            ) as connection, connection:
+                ticket = connection.execute(
+                    """
+                    SELECT ticket_id, user_id, status
+                    FROM tickets
+                    WHERE ticket_id = ? AND guild_id = ?
+                    """,
+                    (ticket_id, guild_id),
+                ).fetchone()
+        except sqlite3.Error:
+            logger.exception("Could not load ticket for confirmed closing")
+            await interaction.followup.send(
+                "關閉工單失敗，請稍後再試。",
+                ephemeral=True,
+            )
+            return
+
+        if ticket is None or ticket[2] not in {"open", "closing"}:
+            await interaction.followup.send(
+                "這不是有效的開啟中工單。",
+                ephemeral=True,
+            )
+            return
+
+        # 檢查權限
         try:
             with closing(
                 sqlite3.connect(database_path, timeout=5)
             ) as connection:
                 row = connection.execute(
                     "SELECT staff_role_id FROM ticket_settings WHERE guild_id = ?",
-                    (guild.id,),
+                    (guild_id,),
                 ).fetchone()
-                staff_role_id = row[0] if row is not None else None
+                staff_role_id = row[0] if row else None
         except sqlite3.Error:
             logger.exception("Could not read ticket staff role")
             await interaction.followup.send(
-                "無法確認支援人員權限，工單未刪除。",
+                "無法確認支援人員權限，工單未關閉。",
                 ephemeral=True,
             )
             return
@@ -579,6 +646,7 @@ def register_community_features(
             )
             return
 
+        # 執行關閉
         try:
             with closing(
                 sqlite3.connect(database_path, timeout=5)
@@ -671,6 +739,81 @@ def register_community_features(
             )
             return
 
+        # 第一階段：顯示刪除確認介面
+        confirm_view = TicketDeleteConfirmView(ticket[0], guild.id, channel.id)
+        embed = discord.Embed(
+            title="⚠️ 確定要永久刪除這張工單嗎？",
+            description=(
+                "此操作可能無法復原，請確認是否繼續。"
+                "\n\n"
+                "✅ 確認刪除 執行頻道刪除"
+                "\n❌ 取消操作 保留原本工單"
+                "\n\n"
+                "確認介面將在 2 分鐘後失效"
+            ),
+            color=discord.Color.red(),
+        )
+        await interaction.followup.send(
+            embed=embed,
+            view=confirm_view,
+            ephemeral=True,
+        )
+
+    async def confirm_delete_ticket(
+        interaction: discord.Interaction,
+        ticket_id: int,
+        guild_id: int,
+        channel_id: int,
+    ) -> None:
+        """執行工單刪除（確認後）。"""
+        guild = interaction.guild
+        member = interaction.user
+        if guild is None:
+            return
+        channel = guild.get_channel(channel_id)
+        if not isinstance(channel, discord.TextChannel):
+            await interaction.followup.send(
+                "工單頻道已不存在。",
+                ephemeral=True,
+            )
+            return
+
+        # 再次檢查管理權限
+        if not member.guild_permissions.manage_guild:
+            await interaction.followup.send(
+                "刪除工單只有具備「管理伺服器」權限的成員可以執行。",
+                ephemeral=True,
+            )
+            return
+
+        # 再次確認工單狀態
+        try:
+            with closing(
+                sqlite3.connect(database_path, timeout=5)
+            ) as connection:
+                ticket = connection.execute(
+                    """
+                    SELECT ticket_id, user_id, status
+                    FROM tickets
+                    WHERE ticket_id = ? AND guild_id = ?
+                    """,
+                    (ticket_id, guild_id),
+                ).fetchone()
+        except sqlite3.Error:
+            logger.exception("Could not load ticket for confirmed deletion")
+            await interaction.followup.send(
+                "刪除工單失敗，請稍後再試。",
+                ephemeral=True,
+            )
+            return
+
+        if ticket is None or ticket[2] not in {"open", "closing"}:
+            await interaction.followup.send(
+                "這不是有效的開啟中工單。",
+                ephemeral=True,
+            )
+            return
+
         try:
             with closing(
                 sqlite3.connect(database_path, timeout=5)
@@ -682,7 +825,7 @@ def register_community_features(
         except sqlite3.Error:
             logger.exception("Could not mark ticket as closing for deletion")
             await interaction.followup.send(
-                "儲存關單狀態失敗，工單未刪除。",
+                "儲存刪除狀態失敗，工單未刪除。",
                 ephemeral=True,
             )
             return
@@ -727,7 +870,7 @@ def register_community_features(
             guild.id,
             "工單刪除",
             f"刪除者：{_user_label(member)}\n"
-            f"原工單用戶：{_user_label(guild.get_member(ticket[1])) if guild else '未知使用者'}\n"
+            f"原工單用戶：{_user_label(guild.get_member(ticket[1])) if guild else '未知使用者'}（{ticket[1]}）\n"
             f"工單頻道：{channel.name}\n"
             f"工單 ID：{ticket[0]}\n"
             "狀態：已刪除",
@@ -753,11 +896,7 @@ def register_community_features(
         async def callback(self, interaction: discord.Interaction) -> None:
             await open_ticket(interaction)
 
-    class TicketPanelView(discord.ui.View):
-        def __init__(self) -> None:
-            super().__init__(timeout=None)
-            self.add_item(TicketOpenButton())
-
+    
     class TicketCloseButton(discord.ui.Button):
         def __init__(self) -> None:
             super().__init__(
@@ -785,6 +924,100 @@ def register_community_features(
             super().__init__(timeout=None)
             self.add_item(TicketCloseButton())
             self.add_item(TicketDeleteButton())
+    class TicketPanelView(discord.ui.View):
+        def __init__(self) -> None:
+            super().__init__(timeout=None)
+            self.add_item(TicketOpenButton())
+
+    class TicketCloseConfirmView(discord.ui.View):
+        """工單關閉確認視圖 - 需要二次確認。"""
+        def __init__(self, ticket_id: int, guild_id: int, channel_id: int) -> None:
+            super().__init__(timeout=120)  # 2 分鐘過期
+            self.ticket_id = ticket_id
+            self.guild_id = guild_id
+            self.channel_id = channel_id
+
+        @discord.ui.button(
+            label="✅ 確認關閉",
+            style=discord.ButtonStyle.success,
+            custom_id="ticket:close:confirm",
+        )
+        async def confirm_button(
+            self, interaction: discord.Interaction, button: discord.ui.Button
+        ) -> None:
+            button.disabled = True
+            for item in self.children:
+                if isinstance(item, discord.ui.Button):
+                    item.disabled = True
+            await interaction.message.edit(view=self)
+            await confirm_close_ticket(
+                interaction,
+                ticket_id=self.ticket_id,
+                guild_id=self.guild_id,
+                channel_id=self.channel_id,
+            )
+
+        @discord.ui.button(
+            label="❌ 取消操作",
+            style=discord.ButtonStyle.secondary,
+            custom_id="ticket:close:cancel",
+        )
+        async def cancel_button(
+            self, interaction: discord.Interaction, button: discord.ui.Button
+        ) -> None:
+            for item in self.children:
+                if isinstance(item, discord.ui.Button):
+                    item.disabled = True
+            await interaction.message.edit(
+                content="已取消關閉工單，工單未變更。",
+                view=self,
+            )
+            await interaction.response.defer()
+
+    class TicketDeleteConfirmView(discord.ui.View):
+        """工單刪除確認視圖 - 需要二次確認。"""
+        def __init__(self, ticket_id: int, guild_id: int, channel_id: int) -> None:
+            super().__init__(timeout=120)  # 2 分鐘過期
+            self.ticket_id = ticket_id
+            self.guild_id = guild_id
+            self.channel_id = channel_id
+
+        @discord.ui.button(
+            label="✅ 確認刪除",
+            style=discord.ButtonStyle.danger,
+            custom_id="ticket:delete:confirm",
+        )
+        async def confirm_button(
+            self, interaction: discord.Interaction, button: discord.ui.Button
+        ) -> None:
+            button.disabled = True
+            for item in self.children:
+                if isinstance(item, discord.ui.Button):
+                    item.disabled = True
+            await interaction.message.edit(view=self)
+            await confirm_delete_ticket(
+                interaction,
+                ticket_id=self.ticket_id,
+                guild_id=self.guild_id,
+                channel_id=self.channel_id,
+            )
+
+        @discord.ui.button(
+            label="❌ 取消操作",
+            style=discord.ButtonStyle.secondary,
+            custom_id="ticket:delete:cancel",
+        )
+        async def cancel_button(
+            self, interaction: discord.Interaction, button: discord.ui.Button
+        ) -> None:
+            for item in self.children:
+                if isinstance(item, discord.ui.Button):
+                    item.disabled = True
+            await interaction.message.edit(
+                content="已取消刪除工單，工單未變更。",
+                view=self,
+            )
+            await interaction.response.defer()
 
     ticket_group = app_commands.Group(
         name="ticket",
