@@ -303,5 +303,54 @@ class RPGFeatureTests(unittest.TestCase):
         self.assertIn("冷卻", normal)
 
 
+class RPGCooldownTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.database_path = Path(self.temporary_directory.name) / "rpg.sqlite3"
+        initialize_rpg_database(self.database_path)
+        set_guild_config(
+            self.database_path,
+            1,
+            1.0,
+            1.0,
+            0,
+            dungeon_cooldown_minutes=120,
+            pvp_cooldown_minutes=30,
+        )
+
+    def tearDown(self) -> None:
+        self.temporary_directory.cleanup()
+
+    def test_cooldowns_are_independent_and_persist(self) -> None:
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            row = connection.execute(
+                "SELECT dungeon_cooldown_minutes, pvp_cooldown_minutes FROM rpg_guild_settings WHERE guild_id = 1"
+            ).fetchone()
+        self.assertEqual(row, (120, 30))
+        # 修改 PvP 不影響地城
+        set_guild_config(
+            self.database_path, 1, 1.0, 1.0, 0,
+            dungeon_cooldown_minutes=120,
+            pvp_cooldown_minutes=45,
+        )
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            row = connection.execute(
+                "SELECT dungeon_cooldown_minutes, pvp_cooldown_minutes FROM rpg_guild_settings WHERE guild_id = 1"
+            ).fetchone()
+        self.assertEqual(row, (120, 45))
+
+    def test_set_guild_config_validates_ranges(self) -> None:
+        with self.assertRaises(ValueError):
+            set_guild_config(
+                self.database_path, 1, 1.0, 1.0, 0,
+                dungeon_cooldown_minutes=2000,
+            )
+        with self.assertRaises(ValueError):
+            set_guild_config(
+                self.database_path, 1, 1.0, 1.0, 0,
+                pvp_cooldown_minutes=-1,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

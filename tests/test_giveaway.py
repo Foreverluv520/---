@@ -422,5 +422,62 @@ class BotInputAndEventTests(unittest.TestCase):
                 )
 
 
+class ReactionParticipationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self._original_data_dir = bot.DATA_DIR
+        bot.DATA_DIR = Path(self.temporary_directory.name)
+        self.database_path = bot.giveaway_database_path()
+        bot.initialize_giveaway_database()
+        with closing(sqlite3.connect(self.database_path)) as connection, connection:
+            connection.execute(
+                "INSERT INTO giveaways (giveaway_id, guild_id, channel_id, message_id, prize, winner_count, ends_at, status) VALUES (?, 1, 2, ?, 'p', 1, ?, 'active')",
+                ("g1", 999, time.time() + 3600),
+            )
+
+    def tearDown(self) -> None:
+        bot.DATA_DIR = self._original_data_dir
+        self.temporary_directory.cleanup()
+
+    def test_find_giveaway_by_message_returns_id(self) -> None:
+        self.assertEqual(
+            bot.find_giveaway_by_message(self.database_path, 999), "g1"
+        )
+
+    def test_find_giveaway_by_message_returns_none_for_unknown(self) -> None:
+        self.assertIsNone(
+            bot.find_giveaway_by_message(self.database_path, 12345)
+        )
+
+    def test_toggle_reaction_participation_joins_and_leaves(self) -> None:
+        self.assertEqual(
+            bot.toggle_reaction_participation(self.database_path, "g1", 42, True),
+            "joined",
+        )
+        self.assertEqual(
+            bot.toggle_reaction_participation(self.database_path, "g1", 42, True),
+            "already_joined",
+        )
+        self.assertEqual(
+            bot.toggle_reaction_participation(self.database_path, "g1", 42, False),
+            "left",
+        )
+        self.assertEqual(
+            bot.toggle_reaction_participation(self.database_path, "g1", 42, False),
+            "not_participant",
+        )
+
+    def test_toggle_reaction_participation_closed_giveaway(self) -> None:
+        with closing(sqlite3.connect(self.database_path)) as connection, connection:
+            connection.execute(
+                "UPDATE giveaways SET ends_at = ? WHERE giveaway_id = ?",
+                (time.time() - 10, "g1"),
+            )
+        self.assertEqual(
+            bot.toggle_reaction_participation(self.database_path, "g1", 7, True),
+            "closed",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

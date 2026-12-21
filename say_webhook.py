@@ -5,6 +5,8 @@ Bot 在指定頻道建立臨時 Webhook，使用 Webhook 發送訊息，發送�
 """
 
 import logging
+import sqlite3
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -50,6 +52,7 @@ async def handle_say_webhook(
     t=None,
     guild_id: int | None = None,
     user_id: int | None = None,
+    database_path: Path | None = None,
 ) -> None:
     """使用 Webhook 發送訊息，發送完成後立即刪除 Webhook。
 
@@ -103,6 +106,26 @@ async def handle_say_webhook(
             target_channel.id,
             interaction.user.id,
         )
+
+        # 記錄使用紀錄（若提供 database_path）
+        if database_path is not None:
+            try:
+                with closing(sqlite3_connect(database_path)) as connection, connection:
+                    connection.execute(
+                        """
+                        INSERT INTO say_webhook_usage
+                        (guild_id, channel_id, user_id, created_at)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (
+                            target_channel.guild.id,
+                            target_channel.id,
+                            interaction.user.id,
+                            time.time(),
+                        ),
+                    )
+            except Exception:
+                logger.exception("Could not record say webhook usage")
 
     except discord.HTTPException as error:
         logger.error("Say webhook send failed (HTTP %s): %s", error.status, error)

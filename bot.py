@@ -140,6 +140,90 @@ def parse_snowflake(value: str) -> int | None:
     return snowflake
 
 
+def find_giveaway_by_message(
+    database_path: Path, message_id: int
+) -> str | None:
+    """根據訊息 ID 找出對應的抽獎 ID（若該抽獎仍活躍）。
+
+    回傳 giveaway_id；找不到或已結束/不存在則回傳 None。
+    """
+    try:
+        with closing(sqlite3.connect(database_path, timeout=10)) as connection:
+            row = connection.execute(
+                """
+                SELECT giveaway_id
+                FROM giveaways
+                WHERE message_id = ? AND status = 'active'
+                """,
+                (message_id,),
+            ).fetchone()
+    except sqlite3.Error:
+        return None
+    if row is None:
+        return None
+    return str(row[0])
+
+
+def toggle_reaction_participation(
+    database_path: Path,
+    giveaway_id: str,
+    user_id: int,
+    add: bool,
+) -> str:
+    """切換使用者的反應參加狀態。
+
+    回傳結果：joined / left / already_joined / not_participant /
+    closed / not_found。
+    """
+    try:
+        with closing(
+            sqlite3.connect(database_path, timeout=10, isolation_level=None)
+        ) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            giveaway = connection.execute(
+                """
+                SELECT ends_at, status
+                FROM giveaways
+                WHERE giveaway_id = ?
+                """,
+                (giveaway_id,),
+            ).fetchone()
+            if giveaway is None:
+                connection.commit()
+                return "not_found"
+            if giveaway[1] != "active" or giveaway[0] <= time.time():
+                connection.commit()
+                return "closed"
+            if add:
+                try:
+                    connection.execute(
+                        """
+                        INSERT INTO giveaway_entries (giveaway_id, user_id)
+                        VALUES (?, ?)
+                        """,
+                        (giveaway_id, user_id),
+                    )
+                    connection.commit()
+                    return "joined"
+                except sqlite3.IntegrityError:
+                    connection.commit()
+                    return "already_joined"
+            else:
+                cursor = connection.execute(
+                    """
+                    DELETE FROM giveaway_entries
+                    WHERE giveaway_id = ? AND user_id = ?
+                    """,
+                    (giveaway_id, user_id),
+                )
+                connection.commit()
+                if cursor.rowcount == 0:
+                    return "not_participant"
+                return "left"
+    except sqlite3.Error:
+        return "not_found"
+
+
 def message_edit_has_changed(
     before: discord.Message,
     after: discord.Message,
@@ -470,6 +554,9 @@ def initialize_giveaway_database() -> None:
         _add_column_if_missing(connection, "giveaways", "custom_notification_message", "TEXT")
         _add_column_if_missing(connection, "giveaways", "notification_sent", "INTEGER DEFAULT 0")
         _add_column_if_missing(connection, "giveaways", "ended_at", "REAL")
+        _add_column_if_missing(
+            connection, "giveaways", "reaction_enabled", "INTEGER DEFAULT 0"
+        )
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS giveaway_entries (
@@ -595,6 +682,8 @@ def create_bot() -> commands.Bot:
 
     intents = discord.Intents.default()
     intents.members = True
+    # 訊息編輯/刪除日誌需要讀取訊息內容（Privileged Intent）
+    intents.message_content = True
 
     class LoggedCommandTree(app_commands.CommandTree):
         async def interaction_check(
@@ -704,6 +793,15 @@ def create_bot() -> commands.Bot:
         if client.user is None:
             return
         logger.info("Logged in as %s (ID: %s)", client.user, client.user.id)
+        # 恢復尚未結束的抽獎與身分組面板視圖
+        try:
+            await giveaway_manager.start_worker()
+        except Exception:
+            logger.exception("Failed to start giveaway worker")
+        try:
+            await role_panel_manager.restore_views()
+        except Exception:
+            logger.exception("Failed to restore role panels")
         activity_name = presence_settings["activity"]
         await client.change_presence(
             status=PRESENCE_STATUSES[presence_settings["status"] or "online"],
@@ -920,6 +1018,64 @@ def create_bot() -> commands.Bot:
                 f"頻道：{message.channel.name}\n"
                 f"訊息 ID：`{message.id}`",
             ),
+        )
+
+    @client.event
+    async def on_raw_reaction_add(payload: discord.RawReactionActionEvent) -> None:
+        if payload.user_id == (client.user.id if client.user else 0):
+            return
+        if payload.guild_id is None:
+            return
+        giveaway_id = find_giveaway_by_message(
+            giveaway_database_path(), payload.message_id
+        )
+        if giveaway_id is None:
+            return
+        try:
+            with closing(
+                sqlite3.connect(giveaway_database_path(), timeout=5)
+            ) as connection:
+                enabled = connection.execute(
+                    "SELECT reaction_enabled FROM giveaways WHERE giveaway_id = ?",
+                    (giveaway_id,),
+                ).fetchone()
+            if not enabled or not enabled[0]:
+                return
+        except sqlite3.Error:
+            return
+        result = toggle_reaction_participation(
+            giveaway_database_path(), giveaway_id, payload.user_id, True
+        )
+        logger.debug(
+            "Reaction participation add giveaway=%s user=%s result=%s",
+            giveaway_id,
+            payload.user_id,
+            result,
+        )
+
+    @client.event
+    async def on_raw_reaction_remove(payload: discord.RawReactionActionEvent) -> None:
+        if payload.guild_id is None:
+            return
+        giveaway_id = find_giveaway_by_message(
+            giveaway_database_path(), payload.message_id
+        )
+        if giveaway_id is None:
+            return
+        try:
+            with closing(
+                sqlite3.connect(giveaway_database_path(), timeout=5)
+            ) as connection:
+                enabled = connection.execute(
+                    "SELECT reaction_enabled FROM giveaways WHERE giveaway_id = ?",
+                    (giveaway_id,),
+                ).fetchone()
+            if not enabled or not enabled[0]:
+                return
+        except sqlite3.Error:
+            return
+        toggle_reaction_participation(
+            giveaway_database_path(), giveaway_id, payload.user_id, False
         )
 
     @client.event
@@ -1460,6 +1616,47 @@ def create_bot() -> commands.Bot:
             )
             message = "指令執行失敗，請稍後再試。"
 
+        # 記錄指令執行失敗至 command_logs（不因記錄失敗而中斷）
+        try:
+            data = interaction.data if isinstance(interaction.data, dict) else {}
+            command_name = data.get("name", "unknown")
+            options = data.get("options", []) if isinstance(data, dict) else []
+            command_path = [str(command_name)]
+            while isinstance(options, list):
+                subcommand = next(
+                    (
+                        option
+                        for option in options
+                        if isinstance(option, dict)
+                        and option.get("type") in {1, 2}
+                    ),
+                    None,
+                )
+                if subcommand is None:
+                    break
+                command_path.append(str(subcommand.get("name", "unknown")))
+                options = subcommand.get("options", [])
+            full_command = " ".join(command_path)
+            params = {}
+            raw_options = data.get("options", []) if isinstance(data, dict) else []
+            if isinstance(raw_options, list):
+                for option in raw_options:
+                    if isinstance(option, dict) and "name" in option:
+                        params[str(option["name"])] = option.get("value")
+            await command_logs_manager.log_command(
+                user=interaction.user,
+                command_name=full_command,
+                params=params,
+                output="",
+                result="failed",
+                error=str(error),
+                guild_id=interaction.guild_id,
+                channel=interaction.channel,
+                duration_ms=None,
+            )
+        except Exception:
+            logger.exception("Could not record failed command log")
+
         if interaction.response.is_done():
             await interaction.followup.send(message, ephemeral=True)
         else:
@@ -1794,6 +1991,7 @@ def create_bot() -> commands.Bot:
             t=i18n_manager,
             guild_id=guild_id,
             user_id=user_id,
+            database_path=say_database_path(),
         )
 
     # 更新指令錯誤處理
