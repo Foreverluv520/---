@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 import bot
 from bot import (
+    compute_reroll_winners,
     giveaway_result_description,
     message_edit_has_changed,
     parse_snowflake,
@@ -41,6 +42,26 @@ class GiveawayRerollTests(unittest.TestCase):
     def test_reroll_rejects_non_positive_winner_count(self) -> None:
         with self.assertRaises(ValueError):
             select_reroll_winners([1], [], 0)
+
+    def test_reroll_excludes_current_and_previous_winners(self) -> None:
+        winners = compute_reroll_winners(
+            entries=[1, 2, 3, 4],
+            current_winners=[1, 2],
+            previous_winners=[1],
+            winner_count=2,
+        )
+        self.assertEqual(set(winners), {3, 4})
+
+    def test_reroll_returns_no_winners_when_current_winners_cover_entries(self) -> None:
+        self.assertEqual(
+            compute_reroll_winners(
+                entries=[1, 2],
+                current_winners=[1, 2],
+                previous_winners=[],
+                winner_count=1,
+            ),
+            [],
+        )
 
     def test_draw_result_description_shows_each_winner(self) -> None:
         description = giveaway_result_description("獎品", [123, 456])

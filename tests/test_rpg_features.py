@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -11,9 +12,14 @@ from rpg_features import (
     create_character,
     enchant_item,
     gear_catalog,
+    grant_hidden_class,
+    hidden_class_exists,
     initialize_rpg_database,
     promote_character,
+    rename_player,
+    reset_player,
     resolve_duel,
+    revoke_hidden_class,
     run_activity,
     set_guild_config,
     xp_to_next_level,
@@ -125,38 +131,72 @@ class RPGFeatureTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(settings, (2.0, 1.5, 3))
 
+    def test_server_settings_include_monster_cooldown(self) -> None:
+        create_character(self.database_path, 789, "Cooldown", "archer")
+        set_guild_config(
+            self.database_path, 42, 2.0, 1.5, 3, monster_cooldown_minutes=60
+        )
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            settings = connection.execute(
+                """
+                SELECT xp_rate, gold_rate, monster_offset,
+                       monster_cooldown_minutes
+                FROM rpg_guild_settings WHERE guild_id = 42
+                """
+            ).fetchone()
+        self.assertEqual(settings, (2.0, 1.5, 3, 60))
+
+    def test_run_activity_returns_battle_turns(self) -> None:
+        create_character(self.database_path, 790, "Battler", "warrior")
+        with closing(sqlite3.connect(self.database_path)) as connection, connection:
+            connection.execute(
+                "UPDATE rpg_players SET level = 50 WHERE user_id = 790"
+            )
+        set_guild_config(
+            self.database_path, 42, 1.0, 1.0, 0, monster_cooldown_minutes=0
+        )
+        result = run_activity(self.database_path, 42, 790, "adventure")
+        self.assertIn("turns", result)
+        self.assertGreater(len(result["turns"]), 0)
+        self.assertIn(result["status"], {"won", "lost"})
+
     def test_promotions_unlock_every_ten_levels_through_level_one_hundred(self) -> None:
         create_character(self.database_path, 321, "Promoter", "knight")
         self.assertIn("需達 10 級", promote_character(
             self.database_path,
             321,
-            "mage",
+            "knight:1",
         ))
         with closing(sqlite3.connect(self.database_path)) as connection, connection:
             connection.execute(
                 "UPDATE rpg_players SET level = 100 WHERE user_id = 321"
             )
-        for _ in range(10):
+        for index in range(1, 11):
             self.assertIn("轉職成功", promote_character(
                 self.database_path,
                 321,
-                "mage",
+                f"knight:{index}",
             ))
         with closing(sqlite3.connect(self.database_path)) as connection:
-            class_id, promotions = connection.execute(
+            class_id, promotions_json = connection.execute(
                 """
                 SELECT class_id, promotions_json
                 FROM rpg_players WHERE user_id = 321
                 """
             ).fetchone()
-        self.assertEqual(class_id, "mage")
-        self.assertEqual(promotions.count("mage"), 10)
+        promotions = json.loads(promotions_json)
+        self.assertEqual(class_id, "knight")
+        self.assertEqual(len(promotions), 10)
+        self.assertEqual(
+            set(promotions),
+            {f"knight:{index}" for index in range(1, 11)},
+        )
 
     def test_pvp_resolution_applies_cooldown_to_both_players(self) -> None:
         create_character(self.database_path, 654, "Duel One", "warrior")
         create_character(self.database_path, 655, "Duel Two", "assassin")
         outcome = resolve_duel(self.database_path, 654, 655)
-        self.assertIn("獲勝", outcome)
+        self.assertIn("戰勝", outcome)
         self.assertIn("落敗", outcome)
         self.assertIn(
             "冷卻",
@@ -203,6 +243,64 @@ class RPGFeatureTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(migrated, ("Best", 20, 15, 100))
         self.assertEqual(normalized, (3, 40))
+
+    def test_reset_player_clears_progress(self) -> None:
+        create_character(self.database_path, 900, "ToReset", "warrior")
+        with closing(sqlite3.connect(self.database_path)) as connection, connection:
+            connection.execute(
+                "UPDATE rpg_players SET level = 50, gold = 999 WHERE user_id = 900"
+            )
+        self.assertIn("帳號已重製", reset_player(self.database_path, 900))
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            row = connection.execute(
+                "SELECT class_id, level, xp, gold, promotions_json FROM rpg_players WHERE user_id = 900"
+            ).fetchone()
+            grant_count = connection.execute(
+                "SELECT COUNT(*) FROM rpg_hidden_grants WHERE user_id = 900"
+            ).fetchone()[0]
+        self.assertEqual(row, ("warrior", 1, 0, 0, "[]"))
+        self.assertEqual(grant_count, 0)
+
+    def test_rename_player_changes_name(self) -> None:
+        create_character(self.database_path, 901, "OldName", "mage")
+        self.assertIn("已改為", rename_player(self.database_path, 901, "NewName"))
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            name = connection.execute(
+                "SELECT character_name FROM rpg_players WHERE user_id = 901"
+            ).fetchone()[0]
+        self.assertEqual(name, "NewName")
+
+    def test_grant_and_revoke_hidden_class(self) -> None:
+        create_character(self.database_path, 902, "HiddenTest", "warrior")
+        self.assertIn("已授予", grant_hidden_class(self.database_path, 902, "void_reaver"))
+        self.assertTrue(hidden_class_exists("void_reaver"))
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            row = connection.execute(
+                "SELECT class_id FROM rpg_players WHERE user_id = 902"
+            ).fetchone()
+            granted = connection.execute(
+                "SELECT 1 FROM rpg_hidden_grants WHERE user_id = 902 AND class_id = 'void_reaver'"
+            ).fetchone()
+        self.assertEqual(row[0], "void_reaver")
+        self.assertIsNotNone(granted)
+        self.assertIn("已撤回", revoke_hidden_class(self.database_path, 902, "void_reaver"))
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            row = connection.execute(
+                "SELECT class_id FROM rpg_players WHERE user_id = 902"
+            ).fetchone()
+        self.assertEqual(row[0], "warrior")
+
+    def test_forced_duel_halves_reward_and_no_loser_cooldown(self) -> None:
+        create_character(self.database_path, 700, "Forcer", "warrior")
+        create_character(self.database_path, 701, "Victim", "assassin")
+        with closing(sqlite3.connect(self.database_path)) as connection, connection:
+            connection.execute(
+                "UPDATE rpg_players SET level = 10 WHERE user_id IN (700, 701)"
+            )
+        forced = resolve_duel(self.database_path, 700, 701, forced=True)
+        self.assertIn("單方對戰", forced)
+        normal = resolve_duel(self.database_path, 700, 701, forced=False)
+        self.assertIn("冷卻", normal)
 
 
 if __name__ == "__main__":

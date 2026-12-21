@@ -198,9 +198,26 @@ def register_community_features(
     client: commands.Bot,
     database_path: Path,
     logger: logging.Logger,
+    send_log=None,
+    make_log_embed=None,
 ) -> None:
     initialize_community_database(database_path)
     invite_locks: dict[int, asyncio.Lock] = {}
+
+    async def log_ticket(
+        guild_id: int,
+        title: str,
+        description: str,
+    ) -> None:
+        if send_log is None or make_log_embed is None:
+            return
+        try:
+            await send_log(
+                guild_id,
+                make_log_embed(title, description),
+            )
+        except Exception:
+            logger.exception("Could not send ticket log")
 
     async def open_ticket(interaction: discord.Interaction) -> None:
         guild = interaction.guild
@@ -440,6 +457,15 @@ def register_community_features(
             )
             return
 
+        await log_ticket(
+            guild.id,
+            "工單開啟",
+            f"用戶：{member.mention}（{member.id}）\n"
+            f"工單頻道：{channel.mention}\n"
+            f"工單 ID：{ticket_id}\n"
+            f"支援人員：{staff_role.mention}",
+        )
+
         try:
             await channel.send(
                 f"{member.mention}，請在此描述你需要的協助。\n"
@@ -462,7 +488,12 @@ def register_community_features(
             return
 
         await interaction.followup.send(
-            f"工單已建立：{channel.mention}",
+            embed=discord.Embed(
+                title="🎫 工單已建立",
+                description=f"頻道：{channel.mention}\n"
+                f"請在此描述你需要的協助。",
+                color=discord.Color.green(),
+            ),
             ephemeral=True,
         )
 
@@ -549,13 +580,97 @@ def register_community_features(
         except sqlite3.Error:
             logger.exception("Could not mark ticket as closing")
             await interaction.followup.send(
+                "儲存關單狀態失敗，工單未關閉。",
+                ephemeral=True,
+            )
+            return
+
+        await log_ticket(
+            guild.id,
+            "工單關閉",
+            f"關閉者：{member.mention}（{member.id}）\n"
+            f"原工單用戶：<@{ticket[1]}>（{ticket[1]}）\n"
+            f"工單頻道：{channel.mention}\n"
+            f"工單 ID：{ticket[0]}\n"
+            "狀態：已關閉（未刪除頻道）",
+        )
+        await interaction.followup.send(
+            embed=discord.Embed(
+                title="🎫 工單已關閉",
+                description="工單已關閉；管理員可刪除此工單頻道。",
+                color=discord.Color.orange(),
+            ),
+            ephemeral=True,
+        )
+
+    async def delete_ticket(interaction: discord.Interaction) -> None:
+        guild = interaction.guild
+        member = interaction.user
+        channel = interaction.channel
+        if (
+            guild is None
+            or not isinstance(member, discord.Member)
+            or not isinstance(channel, discord.TextChannel)
+        ):
+            await interaction.response.send_message(
+                "此按鈕只能用於伺服器的工單頻道。",
+                ephemeral=True,
+            )
+            return
+
+        if not member.guild_permissions.manage_guild:
+            await interaction.response.send_message(
+                "刪除工單只有具備「管理伺服器」權限的成員可以執行。",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        try:
+            with closing(
+                sqlite3.connect(database_path, timeout=5)
+            ) as connection, connection:
+                ticket = connection.execute(
+                    """
+                    SELECT ticket_id, user_id, status
+                    FROM tickets
+                    WHERE guild_id = ? AND channel_id = ?
+                    """,
+                    (guild.id, channel.id),
+                ).fetchone()
+        except sqlite3.Error:
+            logger.exception("Could not load ticket for deletion")
+            await interaction.followup.send(
+                "刪除工單失敗，請稍後再試。",
+                ephemeral=True,
+            )
+            return
+
+        if ticket is None or ticket[2] not in {"open", "closing"}:
+            await interaction.followup.send(
+                "這不是有效的開啟中工單。",
+                ephemeral=True,
+            )
+            return
+
+        try:
+            with closing(
+                sqlite3.connect(database_path, timeout=5)
+            ) as connection, connection:
+                connection.execute(
+                    "UPDATE tickets SET status = 'closing' WHERE ticket_id = ?",
+                    (ticket[0],),
+                )
+        except sqlite3.Error:
+            logger.exception("Could not mark ticket as closing for deletion")
+            await interaction.followup.send(
                 "儲存關單狀態失敗，工單未刪除。",
                 ephemeral=True,
             )
             return
 
         try:
-            await channel.delete(reason=f"Ticket closed by {member} ({member.id})")
+            await channel.delete(reason=f"Ticket deleted by {member} ({member.id})")
         except discord.HTTPException as error:
             logger.error("Could not delete ticket channel (HTTP %s)", error.status)
             try:
@@ -589,7 +704,24 @@ def register_community_features(
                 ephemeral=True,
             )
             return
-        await interaction.followup.send("工單已關閉並刪除。", ephemeral=True)
+
+        await log_ticket(
+            guild.id,
+            "工單刪除",
+            f"刪除者：{member.mention}（{member.id}）\n"
+            f"原工單用戶：<@{ticket[1]}>（{ticket[1]}）\n"
+            f"工單頻道：`{channel.name}`（ID：`{channel.id}`）\n"
+            f"工單 ID：{ticket[0]}\n"
+            "狀態：已刪除",
+        )
+        await interaction.followup.send(
+            embed=discord.Embed(
+                title="🗑️ 工單已刪除",
+                description="工單頻道已刪除。",
+                color=discord.Color.red(),
+            ),
+            ephemeral=True,
+        )
 
     class TicketOpenButton(discord.ui.Button):
         def __init__(self) -> None:
@@ -611,18 +743,30 @@ def register_community_features(
     class TicketCloseButton(discord.ui.Button):
         def __init__(self) -> None:
             super().__init__(
-                label="關閉並刪除工單",
-                style=discord.ButtonStyle.danger,
+                label="關閉工單",
+                style=discord.ButtonStyle.secondary,
                 custom_id="ticket:close",
             )
 
         async def callback(self, interaction: discord.Interaction) -> None:
             await close_ticket(interaction)
 
+    class TicketDeleteButton(discord.ui.Button):
+        def __init__(self) -> None:
+            super().__init__(
+                label="刪除工單",
+                style=discord.ButtonStyle.danger,
+                custom_id="ticket:delete",
+            )
+
+        async def callback(self, interaction: discord.Interaction) -> None:
+            await delete_ticket(interaction)
+
     class TicketCloseView(discord.ui.View):
         def __init__(self) -> None:
             super().__init__(timeout=None)
             self.add_item(TicketCloseButton())
+            self.add_item(TicketDeleteButton())
 
     ticket_group = app_commands.Group(
         name="ticket",

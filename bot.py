@@ -110,6 +110,16 @@ def select_reroll_winners(
     )
 
 
+def compute_reroll_winners(
+    entries: Iterable[int],
+    current_winners: Iterable[int],
+    previous_winners: Iterable[int],
+    winner_count: int,
+) -> list[int]:
+    previous = set(current_winners) | set(previous_winners)
+    return select_reroll_winners(entries, previous, winner_count)
+
+
 def parse_snowflake(value: str) -> int | None:
     if not value.isascii() or not value.isdecimal() or len(value) > 19:
         return None
@@ -728,11 +738,30 @@ def create_bot() -> commands.Bot:
             )
             return
 
+        inviter_text = ""
+        try:
+            with closing(
+                sqlite3.connect(community_database_path(), timeout=5)
+            ) as connection:
+                row = connection.execute(
+                    """
+                    SELECT inviter_id, invite_code
+                    FROM invited_members
+                    WHERE guild_id = ? AND member_id = ?
+                    """,
+                    (member.guild.id, member.id),
+                ).fetchone()
+            if row is not None:
+                inviter_id, invite_code = row
+                inviter_text = f"\n邀請人：<@{inviter_id}>（代碼 `{invite_code}`）"
+        except sqlite3.Error:
+            logger.exception("Could not read invite attribution for welcome")
+
         name = discord.utils.escape_markdown(member.display_name)
         if joined:
-            message = f"歡迎 **{name}** 加入伺服器！"
+            message = f"歡迎 **{name}** 加入伺服器！{inviter_text}"
         else:
-            message = f"**{name}** 已離開伺服器。"
+            message = f"**{name}** 已離開伺服器。{inviter_text}"
 
         try:
             await channel.send(
@@ -797,6 +826,56 @@ def create_bot() -> commands.Bot:
                 f"頻道：{before.channel.mention}\n"
                 f"訊息 ID：`{before.id}`\n"
                 "為保護隱私，不記錄訊息內容。",
+            ),
+        )
+
+    @client.event
+    async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
+        if channel.guild is None:
+            return
+        await send_log(
+            channel.guild.id,
+            make_log_embed(
+                "頻道建立",
+                f"頻道：{channel.mention}（`{channel.name}`，ID：`{channel.id}`）\n"
+                f"類型：{type(channel).__name__}",
+            ),
+        )
+
+    @client.event
+    async def on_guild_channel_delete(channel: discord.abc.GuildChannel) -> None:
+        if channel.guild is None:
+            return
+        await send_log(
+            channel.guild.id,
+            make_log_embed(
+                "頻道刪除",
+                f"頻道：`{channel.name}`（ID：`{channel.id}`）\n"
+                f"類型：{type(channel).__name__}",
+            ),
+        )
+
+    @client.event
+    async def on_guild_role_create(role: discord.Role) -> None:
+        if role.guild is None:
+            return
+        await send_log(
+            role.guild.id,
+            make_log_embed(
+                "身份組建立",
+                f"身份組：{role.mention}（`{role.name}`，ID：`{role.id}`）",
+            ),
+        )
+
+    @client.event
+    async def on_guild_role_delete(role: discord.Role) -> None:
+        if role.guild is None:
+            return
+        await send_log(
+            role.guild.id,
+            make_log_embed(
+                "身份組刪除",
+                f"身份組：`{role.name}`（ID：`{role.id}`）",
             ),
         )
 
@@ -1423,19 +1502,26 @@ def create_bot() -> commands.Bot:
         if "rpg" in features:
             categories["rpg"] = (
                 "RPG 遊戲",
-                "`/rpg` 開啟角色、探索、地城、PvP、裝備與轉職選單。",
+                "`/rpg` 開啟公開冒險者面板（建立角色、探索、地城、PvP、裝備、轉職分支）。\n"
+                "• 轉職不會更換基本職業，而是在原職業擴增分支。\n"
+                "• PvP 挑戰前可查看對手資料，再選「對戰」或「取消」。\n"
+                "• 戰鬥加入回合、暴擊與缺卡敘事。",
             )
             categories["rpg_admin"] = (
                 "RPG 管理",
-                "`/rpg-admin` 調整 RPG 規則與玩家數值（需管理伺服器）。",
+                "`/rpg-admin` 調整 RPG 規則與玩家數值（需管理伺服器）。\n"
+                "• 伺服器設定可調整經驗/金幣倍率、怪物等級調整、\n"
+                "  怪物出生冷卻時間。",
             )
         if "community" in features:
             categories["community"] = (
                 "社群功能",
                 "`/welcome set` 設定通知頻道；`/welcome remove` 停用\n"
-                "`/giveaway create` 建立抽獎；完成後由抽獎訊息按鈕重抽\n"
+                "`/giveaway create` 建立抽獎；完成後由抽獎訊息按鈕重抽。\n"
+                "• 參加後按鈕會變成紅色「已參加」；重抽會排除歷史得主。\n"
                 "`/rolebutton create` 建立身分組按鈕；`/rolebutton remove` 移除\n"
                 "`/ticket setup` 設定工單；`/ticket panel` 發布開單面板\n"
+                "• 開單、關閉、刪除工單都會傳送日誌到 Webhook。\n"
                 "`/invites check` 查詢；`/invites leaderboard` 排行\n"
                 "管理員可用 `/invites bonus|fake|left|regular` 調整統計",
             )
@@ -1499,6 +1585,8 @@ def create_bot() -> commands.Bot:
             client=client,
             database_path=community_database_path(),
             logger=logger,
+            send_log=send_log,
+            make_log_embed=make_log_embed,
         )
     if "management" in features:
         register_antinuke(
@@ -1579,13 +1667,26 @@ def register_giveaway_features(
         messages = {
             "not_found": "找不到這個抽獎。",
             "closed": "這個抽獎已結束或已到截止時間。",
-            "joined": "已成功參加抽獎！",
             "already_joined": "你已經參加過這個抽獎。",
         }
-        await interaction.followup.send(
-            messages[outcome],
-            ephemeral=True,
-        )
+        if outcome == "joined":
+            await interaction.followup.send(
+                embed=discord.Embed(
+                    title="✓ 已參加抽獎",
+                    description="你已成功報名，抽獎截止後將自動開獎。",
+                    color=discord.Color.red(),
+                ),
+                view=GiveawayJoinedView(),
+                ephemeral=True,
+            )
+        else:
+            await interaction.followup.send(
+                embed=discord.Embed(
+                    title=messages[outcome],
+                    color=discord.Color.orange(),
+                ),
+                ephemeral=True,
+            )
 
     def get_giveaway_participant_page(
         giveaway_id: str,
@@ -1779,6 +1880,17 @@ def register_giveaway_features(
         async def callback(self, interaction: discord.Interaction) -> None:
             await handle_giveaway_join(self.giveaway_id, interaction)
 
+    class GiveawayJoinedView(discord.ui.View):
+        def __init__(self) -> None:
+            super().__init__(timeout=None)
+            self.add_item(
+                discord.ui.Button(
+                    label="✓ 已參加",
+                    style=discord.ButtonStyle.danger,
+                    disabled=True,
+                )
+            )
+
     class GiveawayParticipantsButton(discord.ui.Button):
         def __init__(self, giveaway_id: str) -> None:
             super().__init__(
@@ -1791,11 +1903,24 @@ def register_giveaway_features(
         async def callback(self, interaction: discord.Interaction) -> None:
             await handle_giveaway_participants(self.giveaway_id, interaction)
 
+    class GiveawayEndButton(discord.ui.Button):
+        def __init__(self, giveaway_id: str) -> None:
+            super().__init__(
+                label="結束抽獎",
+                style=discord.ButtonStyle.danger,
+                custom_id=f"giveaway:end:{giveaway_id}",
+            )
+            self.giveaway_id = giveaway_id
+
+        async def callback(self, interaction: discord.Interaction) -> None:
+            await handle_giveaway_end(self.giveaway_id, interaction)
+
     class GiveawayView(discord.ui.View):
         def __init__(self, giveaway_id: str, disabled: bool = False) -> None:
             super().__init__(timeout=None)
             self.add_item(GiveawayJoinButton(giveaway_id, disabled))
             self.add_item(GiveawayParticipantsButton(giveaway_id))
+            self.add_item(GiveawayEndButton(giveaway_id))
 
     class GiveawayRerollButton(discord.ui.Button):
         def __init__(self, giveaway_id: str) -> None:
@@ -1845,6 +1970,124 @@ def register_giveaway_features(
                     message,
                     ephemeral=True,
                 )
+
+    async def handle_role_add(
+        role_id: int,
+        interaction: discord.Interaction,
+    ) -> None:
+        guild = interaction.guild
+        member = interaction.user
+        if guild is None or not isinstance(member, discord.Member):
+            await interaction.response.send_message(
+                "這個身分組按鈕只能在伺服器中使用。",
+                ephemeral=True,
+            )
+            return
+
+        role = guild.get_role(role_id)
+        bot_member = guild.me
+        if (
+            role is None
+            or not is_self_assignable_role(role)
+            or bot_member is None
+            or not bot_member.guild_permissions.manage_roles
+            or bot_member.top_role <= role
+        ):
+            await interaction.response.send_message(
+                "此身分組目前無法由按鈕領取，請聯絡伺服器管理員。",
+                ephemeral=True,
+            )
+            return
+
+        if role in member.roles:
+            await interaction.response.send_message(
+                f"你已經擁有身分組「{role.name}」。",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        try:
+            await member.add_roles(role, reason="Self-service role button")
+        except discord.HTTPException as error:
+            logger.error("Role add button failed (HTTP %s)", error.status)
+            await interaction.followup.send(
+                "領取身分組失敗，請確認機器人權限與身分組順位。",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.followup.send(
+            f"已領取身分組「{role.name}」。",
+            ephemeral=True,
+        )
+        await send_log(
+            guild.id,
+            make_log_embed(
+                "身份組領取",
+                f"成員：{member.mention}（ID：`{member.id}`）\n"
+                f"操作：領取「{role.name}」",
+            ),
+        )
+
+    async def handle_role_remove(
+        role_id: int,
+        interaction: discord.Interaction,
+    ) -> None:
+        guild = interaction.guild
+        member = interaction.user
+        if guild is None or not isinstance(member, discord.Member):
+            await interaction.response.send_message(
+                "這個身分組按鈕只能在伺服器中使用。",
+                ephemeral=True,
+            )
+            return
+
+        role = guild.get_role(role_id)
+        bot_member = guild.me
+        if (
+            role is None
+            or not is_self_assignable_role(role)
+            or bot_member is None
+            or not bot_member.guild_permissions.manage_roles
+            or bot_member.top_role <= role
+        ):
+            await interaction.response.send_message(
+                "此身分組目前無法由按鈕移除，請聯絡伺服器管理員。",
+                ephemeral=True,
+            )
+            return
+
+        if role not in member.roles:
+            await interaction.response.send_message(
+                f"你目前沒有身分組「{role.name}」。",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        try:
+            await member.remove_roles(role, reason="Self-service role button")
+        except discord.HTTPException as error:
+            logger.error("Role remove button failed (HTTP %s)", error.status)
+            await interaction.followup.send(
+                "移除身分組失敗，請確認機器人權限與身分組順位。",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.followup.send(
+            f"已刪除身分組「{role.name}」。",
+            ephemeral=True,
+        )
+        await send_log(
+            guild.id,
+            make_log_embed(
+                "身份組刪除",
+                f"成員：{member.mention}（ID：`{member.id}`）\n"
+                f"操作：刪除「{role.name}」",
+            ),
+        )
 
     async def handle_role_toggle(
         role_id: int,
@@ -1902,7 +2145,7 @@ def register_giveaway_features(
             ),
         )
 
-    class RoleToggleButton(discord.ui.Button):
+    class RoleAddButton(discord.ui.Button):
         def __init__(
             self,
             role_id: int,
@@ -1911,14 +2154,32 @@ def register_giveaway_features(
         ) -> None:
             super().__init__(
                 label=label,
-                style=discord.ButtonStyle.primary,
-                custom_id=f"role:toggle:{role_id}",
+                style=discord.ButtonStyle.success,
+                custom_id=f"role:add:{role_id}",
                 disabled=disabled,
             )
             self.role_id = role_id
 
         async def callback(self, interaction: discord.Interaction) -> None:
-            await handle_role_toggle(self.role_id, interaction)
+            await handle_role_add(self.role_id, interaction)
+
+    class RoleRemoveButton(discord.ui.Button):
+        def __init__(
+            self,
+            role_id: int,
+            label: str,
+            disabled: bool = False,
+        ) -> None:
+            super().__init__(
+                label=label,
+                style=discord.ButtonStyle.danger,
+                custom_id=f"role:remove:{role_id}",
+                disabled=disabled,
+            )
+            self.role_id = role_id
+
+        async def callback(self, interaction: discord.Interaction) -> None:
+            await handle_role_remove(self.role_id, interaction)
 
     class RoleToggleView(discord.ui.View):
         def __init__(
@@ -1928,7 +2189,8 @@ def register_giveaway_features(
             disabled: bool = False,
         ) -> None:
             super().__init__(timeout=None)
-            self.add_item(RoleToggleButton(role_id, label, disabled))
+            self.add_item(RoleAddButton(role_id, label, disabled))
+            self.add_item(RoleRemoveButton(role_id, label, disabled))
 
     with closing(sqlite3.connect(database_path, timeout=10)) as connection, connection:
         active_giveaways = connection.execute(
@@ -2341,6 +2603,121 @@ def register_giveaway_features(
             ephemeral=True,
         )
 
+    async def handle_giveaway_end(
+        giveaway_id: str,
+        interaction: discord.Interaction,
+    ) -> None:
+        if (
+            interaction.guild_id is None
+            or not interaction.permissions.manage_guild
+        ):
+            await interaction.response.send_message(
+                "只有具備「管理伺服器」權限的成員可以結束抽獎。",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        try:
+            with closing(
+                sqlite3.connect(database_path, timeout=10, isolation_level=None)
+            ) as connection:
+                connection.execute("BEGIN IMMEDIATE")
+                giveaway = connection.execute(
+                    """
+                    SELECT guild_id, channel_id, winner_count, status
+                    FROM giveaways
+                    WHERE giveaway_id = ? AND guild_id = ?
+                    """,
+                    (giveaway_id, interaction.guild_id),
+                ).fetchone()
+                if giveaway is None:
+                    connection.rollback()
+                    await interaction.followup.send(
+                        "找不到這個抽獎。",
+                        ephemeral=True,
+                    )
+                    return
+                if giveaway[3] != "active":
+                    connection.rollback()
+                    await interaction.followup.send(
+                        "這個抽獎已經結束。",
+                        ephemeral=True,
+                    )
+                    return
+
+                entries = [
+                    row[0]
+                    for row in connection.execute(
+                        """
+                        SELECT user_id
+                        FROM giveaway_entries
+                        WHERE giveaway_id = ?
+                        """,
+                        (giveaway_id,),
+                    ).fetchall()
+                ]
+                winners = random.SystemRandom().sample(
+                    entries,
+                    min(giveaway[2], len(entries)),
+                )
+                connection.execute(
+                    """
+                    UPDATE giveaways
+                    SET status = 'completed', winners_json = ?
+                    WHERE giveaway_id = ?
+                    """,
+                    (json.dumps(winners), giveaway_id),
+                )
+                connection.executemany(
+                    """
+                    INSERT OR IGNORE INTO giveaway_winner_history (
+                        giveaway_id, user_id
+                    ) VALUES (?, ?)
+                    """,
+                    [(giveaway_id, user_id) for user_id in winners],
+                )
+                connection.commit()
+        except sqlite3.Error:
+            logger.exception("Could not end giveaway %s", giveaway_id)
+            await interaction.followup.send(
+                "結束抽獎失敗，請稍後再試。",
+                ephemeral=True,
+            )
+            return
+
+        logger.info(
+            "Giveaway ended early id=%s guild=%s entrants=%s winners=%s",
+            giveaway_id,
+            interaction.guild_id,
+            len(entries),
+            len(winners),
+        )
+        await send_log(
+            interaction.guild_id,
+            make_log_embed(
+                "抽賽提前結束",
+                f"抽獎 ID：`{giveaway_id}`\n操作者：{interaction.user.mention}\n"
+                f"參加人數：{len(entries)}\n中獎人數：{len(winners)}",
+            ),
+        )
+        await interaction.followup.send(
+            embed=discord.Embed(
+                title="🏁 抽獎已提前結束",
+                description=(
+                    f"參加人數：{len(entries)}\n"
+                    f"得主：\n"
+                    + (
+                        "\n".join(f"• <@{user_id}>" for user_id in winners)
+                        if winners
+                        else "沒有參加者"
+                    )
+                ),
+                color=discord.Color.red(),
+            ),
+            ephemeral=True,
+        )
+
     async def handle_giveaway_reroll(
         giveaway_id: str,
         interaction: discord.Interaction,
@@ -2369,7 +2746,8 @@ def register_giveaway_features(
                 connection.execute("BEGIN IMMEDIATE")
                 giveaway = connection.execute(
                     """
-                    SELECT channel_id, prize, winner_count, message_id
+                    SELECT channel_id, prize, winner_count, message_id,
+                           winners_json
                     FROM giveaways
                     WHERE giveaway_id = ? AND guild_id = ?
                       AND status = 'completed' AND announced_at IS NOT NULL
@@ -2414,8 +2792,20 @@ def register_giveaway_features(
                         (giveaway_id,),
                     ).fetchall()
                 ]
-                winners = select_reroll_winners(
+                try:
+                    current_winners = [
+                        int(user_id)
+                        for user_id in json.loads(giveaway[3] or "[]")
+                    ]
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    logger.exception(
+                        "Invalid stored giveaway winners id=%s",
+                        giveaway_id,
+                    )
+                    current_winners = []
+                winners = compute_reroll_winners(
                     entries,
+                    current_winners,
                     previous_winners,
                     giveaway[2],
                 )
@@ -2445,6 +2835,21 @@ def register_giveaway_features(
                 ephemeral=True,
             )
             return
+
+        logger.info(
+            "Giveaway rerolled id=%s guild=%s winners=%s",
+            giveaway_id,
+            interaction.guild_id,
+            winners,
+        )
+        await send_log(
+            interaction.guild_id,
+            make_log_embed(
+                "抽獎重抽",
+                f"抽獎 ID：`{giveaway_id}`\n新得主：\n"
+                + "\n".join(f"• <@{user_id}>" for user_id in winners),
+            ),
+        )
 
         channel = client.get_channel(giveaway[0])
         if channel is None:

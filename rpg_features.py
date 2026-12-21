@@ -36,6 +36,71 @@ CLASS_POWER = {
     "bard": 1.0,
     "alchemist": 1.04,
 }
+CLASS_BRANCHES: dict[str, tuple[str, ...]] = {
+    "warrior": (
+        "狂戰士", "盾衛", "踏星", "血聖", "鎧獄",
+        "破鎚", "凜銳", "永曜", "泰禍", "王座",
+    ),
+    "mage": (
+        "魔導", "滅火", "冰封", "雷電", "幽影",
+        "次元", "星環", "崩界", "靈魂", "終焉",
+    ),
+    "archer": (
+        "射手", "毒矢", "迅箭", "旋風", "陷阱",
+        "狙擊", "幻影", "群飛", "終端", "超音",
+    ),
+    "assassin": (
+        "刺客", "毒刃", "幻舞", "暗影", "瞬殺",
+        "背刺", "迷宮", "死神", "幽恨", "終結",
+    ),
+    "priest": (
+        "祭司", "恢復", "光域", "護民", "祝福",
+        "驅逐", "聖光", "信仰", "復活", "神裁",
+    ),
+    "knight": (
+        "騎士", "守護", "突擊", "震撼", "戒律",
+        "萬夫", "龍騎", "誓約", "王權", "不朽",
+    ),
+    "summoner": (
+        "召喚", "精靈", "魔像", "祝福", "契約",
+        "幽靈", "巨獸", "聖陣", "世界", "終焉",
+    ),
+    "monk": (
+        "武僧", "鐵皮", "連擊", "龍掌", "泰山",
+        "流星", "獨舞", "剛體", "佛心", "圓空",
+    ),
+    "bard": (
+        "吟遊", "激勵", "幻聽", "戰歌", "舞蹈",
+        "憑藉", "華麗", "交響", "狂喜", "終曲",
+    ),
+    "alchemist": (
+        "鍊金", "藥劑", "火藥", "腐敗", "錬成",
+        "複雜", "巨變", "災難", "創造", "終極",
+    ),
+}
+
+
+def class_branches(class_id: str) -> tuple[str, ...]:
+    """Return branch ids for a base class (branch id = class:index)."""
+    names = CLASS_BRANCHES.get(class_id, ())
+    return tuple(f"{class_id}:{index}" for index in range(1, len(names) + 1))
+
+
+def branch_name(class_id: str, branch_id: str) -> str:
+    names = CLASS_BRANCHES.get(class_id, ())
+    try:
+        index = int(branch_id.split(":")[-1]) - 1
+    except ValueError:
+        return branch_id
+    if 0 <= index < len(names):
+        return names[index]
+    return branch_id
+
+
+def branch_display(class_id: str, branch_id: str) -> str:
+    return f"{branch_name(class_id, branch_id)}（{branch_id}）"
+
+
 GEAR_SLOTS = {
     "weapon": "主手武器",
     "offhand": "副手",
@@ -64,6 +129,20 @@ GEAR_MATERIALS = (
     "創世",
 )
 MONSTERS = ("史萊姆", "森林狼", "骷髏兵", "洞穴巨蛛", "荒野魔像", "古代魔龍")
+
+HIDDEN_CLASSES: dict[str, tuple[str, float]] = {
+    "void_reaver": ("虛空奪者", 1.45),
+    "shadow_duelist": ("暗影劍客", 1.4),
+    "storm_archon": ("暴風巨帝", 1.35),
+    "sun_soul": ("陽炎之靈", 1.3),
+}
+
+HIDDEN_CLASS_CODES: dict[str, tuple[str, str]] = {
+    "void_reaver": ("void_knob", "擁有「虛空」NPC 擊殺 50 次"),
+    "shadow_duelist": ("shadow_knob", "在 PvP 勝場累計 100 傷害"),
+    "storm_archon": ("storm_knob", "完成 5 層地城"),
+    "sun_soul": ("sun_knob", "累計 1000 金幣"),
+}
 
 
 def xp_to_next_level(level: int) -> int:
@@ -150,6 +229,39 @@ def initialize_rpg_database(database_path: Path) -> None:
             )
             """
         )
+        try:
+            connection.execute(
+                """
+                ALTER TABLE rpg_guild_settings ADD COLUMN
+                monster_cooldown_minutes INTEGER NOT NULL DEFAULT 30
+                """
+            )
+        except sqlite3.OperationalError:
+            pass
+        for column, default in (
+            ("monster_respawn_minutes", 60),
+            ("dungeon_cooldown_minutes", 240),
+            ("pvp_cooldown_minutes", 60),
+        ):
+            try:
+                connection.execute(
+                    f"""
+                    ALTER TABLE rpg_guild_settings ADD COLUMN
+                    {column} INTEGER NOT NULL DEFAULT {default}
+                    """
+                )
+            except sqlite3.OperationalError:
+                pass
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS rpg_hidden_grants (
+                user_id INTEGER NOT NULL,
+                class_id TEXT NOT NULL,
+                granted_at REAL NOT NULL,
+                PRIMARY KEY (user_id, class_id)
+            )
+            """
+        )
         legacy_exists = connection.execute(
             """
             SELECT 1 FROM sqlite_master
@@ -214,6 +326,56 @@ def _award_xp(level: int, xp: int, amount: int) -> tuple[int, int]:
     return level, xp
 
 
+def hidden_class_exists(class_id: str) -> bool:
+    return class_id in HIDDEN_CLASSES
+
+
+def grant_hidden_class(database_path: Path, user_id: int, class_id: str) -> str:
+    if not hidden_class_exists(class_id):
+        return "這個職業不是隱藏職業。"
+    with closing(_connect(database_path)) as connection, connection:
+        player = _player(connection, user_id)
+        if player is None:
+            return "該成員尚未建立 RPG 角色。"
+        connection.execute(
+            """
+            INSERT INTO rpg_hidden_grants (user_id, class_id, granted_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(user_id, class_id) DO UPDATE SET granted_at = ?
+            """,
+            (user_id, class_id, time.time(), time.time()),
+        )
+        connection.execute(
+            "UPDATE rpg_players SET class_id = ? WHERE user_id = ?",
+            (class_id, user_id),
+        )
+    return (
+        f"已授予隱藏職業「{HIDDEN_CLASSES[class_id][0]}」"
+        f"（原職業已替換）。"
+    )
+
+
+def revoke_hidden_class(database_path: Path, user_id: int, class_id: str) -> str:
+    if not hidden_class_exists(class_id):
+        return "這個職業不是隱藏職業。"
+    with closing(_connect(database_path)) as connection, connection:
+        connection.execute(
+            "DELETE FROM rpg_hidden_grants WHERE user_id = ? AND class_id = ?",
+            (user_id, class_id),
+        )
+        row = connection.execute(
+            "SELECT class_id FROM rpg_players WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    if row is not None and row[0] == class_id:
+        with closing(_connect(database_path)) as connection, connection:
+            connection.execute(
+                "UPDATE rpg_players SET class_id = 'warrior' WHERE user_id = ?",
+                (user_id,),
+            )
+    return f"已撤回隱藏職業「{HIDDEN_CLASSES[class_id][0]}」。"
+
+
 def _gear_bonus(connection: sqlite3.Connection, user_id: int) -> tuple[int, int]:
     bonus = 0
     defense = 0
@@ -246,7 +408,10 @@ def _combat_stats(
     class_id, level = player[1], player[2]
     promotions = json.loads(player[5])
     equipment, defense = _gear_bonus(connection, user_id)
-    multiplier = CLASS_POWER.get(class_id, 1.0)
+    if class_id in HIDDEN_CLASSES:
+        multiplier = HIDDEN_CLASSES[class_id][1]
+    else:
+        multiplier = CLASS_POWER.get(class_id, 1.0)
     attack = int(
         (12 + level * 4 + equipment // 3 + len(promotions) * 2) * multiplier
     )
@@ -255,31 +420,65 @@ def _combat_stats(
     return max(1, attack), health, defense
 
 
+def _combat_roll(attack: int, defense: int) -> tuple[int, str]:
+    """Return (damage, kind). kind in {"miss", "hit", "crit"}."""
+    roll = random.random()
+    if roll < 0.08:
+        return 0, "miss"
+    if roll > 0.92:
+        damage = int((attack + random.randint(0, max(1, attack // 2))) * 1.5)
+        return max(1, damage - defense), "crit"
+    damage = int(attack + random.randint(0, max(1, attack // 3))) - defense
+    return max(1, damage), "hit"
+
+
 def _battle(
     player_attack: int,
     player_health: int,
     player_defense: int,
     monster_level: int,
-) -> bool:
+) -> dict[str, object]:
     monster_health = 45 + monster_level * 11
     monster_attack = 8 + monster_level * 4
     monster_defense = monster_level * 2
-    for _ in range(30):
-        monster_health -= max(
-            1,
-            player_attack + random.randint(0, max(1, player_attack // 3))
-            - monster_defense,
-        )
+    turns: list[str] = []
+    round_index = 0
+    while round_index < 30:
+        round_index += 1
+        # Player turn
+        dmg, kind = _combat_roll(player_attack, monster_defense)
+        monster_health -= dmg
+        if kind == "miss":
+            turns.append(f"第 {round_index} 回合：你的攻擊落空了（缺卡！）。")
+        elif kind == "crit":
+            turns.append(
+                f"第 {round_index} 回合：暴擊！對怪物造成 {dmg} 傷害。"
+            )
+        else:
+            turns.append(f"第 {round_index} 回合：你對怪物造成 {dmg} 傷害。")
         if monster_health <= 0:
-            return True
-        player_health -= max(
-            1,
-            monster_attack + random.randint(0, max(1, monster_attack // 4))
-            - player_defense,
-        )
+            turns.append("怪物被擊敗了！")
+            return {"won": True, "turns": turns}
+        # Monster turn
+        mdmg, mkind = _combat_roll(monster_attack, player_defense)
+        player_health -= mdmg
+        if mkind == "miss":
+            turns.append(f"怪物的攻擊落空了（缺卡！）。")
+        elif mkind == "crit":
+            turns.append(
+                f"怪物暴擊！你受到 {mdmg} 傷害。（剩餘血量 {max(0, player_health)}）"
+            )
+        else:
+            turns.append(
+                f"怪物攻擊你，你受到 {mdmg} 傷害。（剩餘血量 {max(0, player_health)}）"
+            )
         if player_health <= 0:
-            return False
-    return player_health > 0
+            turns.append("你倒下了，冒險失敗。")
+            return {"won": False, "turns": turns}
+    return {
+        "won": player_health > 0,
+        "turns": turns + ["戰鬥超過 30 回合尚未分出勝負。"],
+    }
 
 
 def _add_item(
@@ -317,7 +516,6 @@ def run_activity(
             return {"status": "no_character"}
 
         cooldown_index = 6 if activity == "adventure" else 7
-        cooldown = 3600 if activity == "adventure" else 14400
         if player[cooldown_index] > now:
             connection.rollback()
             return {
@@ -334,20 +532,36 @@ def run_activity(
         )
         settings = connection.execute(
             """
-            SELECT xp_rate, gold_rate, monster_offset
+            SELECT xp_rate, gold_rate, monster_offset,
+                   monster_cooldown_minutes, monster_respawn_minutes,
+                   dungeon_cooldown_minutes, pvp_cooldown_minutes
             FROM rpg_guild_settings WHERE guild_id = ?
             """,
             (guild_id,),
         ).fetchone()
-        xp_rate, gold_rate, monster_offset = settings
+        (
+            xp_rate,
+            gold_rate,
+            monster_offset,
+            monster_cooldown,
+            monster_respawn,
+            dungeon_cooldown,
+            pvp_cooldown,
+        ) = settings
         attack, health, defense = _combat_stats(connection, user_id, player)
         floors = 5 if activity == "dungeon" else 1
         cleared = 0
+        battle_turns: list[str] = []
         xp_reward = 0
         gold_reward = 0
         loot: dict[str, object] | None = None
         max_monster = int(player[2])
         monster_name = random.choice(MONSTERS)
+
+        if activity == "adventure":
+            cooldown = max(0, int(monster_respawn)) * 60
+        else:
+            cooldown = max(0, int(dungeon_cooldown)) * 60
 
         for floor in range(1, floors + 1):
             monster_name = random.choice(MONSTERS)
@@ -362,7 +576,9 @@ def run_activity(
             if activity == "dungeon" and floor == floors:
                 monster_level = min(MAX_LEVEL, monster_level + 3)
             max_monster = max(max_monster, monster_level)
-            if not _battle(attack, health, defense, monster_level):
+            battle_result = _battle(attack, health, defense, monster_level)
+            battle_turns.extend(battle_result["turns"])
+            if not battle_result["won"]:
                 break
             cleared += 1
             multiplier = 1.0 if activity == "adventure" else 1.6
@@ -424,6 +640,7 @@ def run_activity(
         next_xp=xp_to_next_level(level),
         loot=loot,
         activity=activity,
+        turns=battle_turns,
     )
     return result
 
@@ -550,30 +767,35 @@ def enchant_item(
 def promote_character(
     database_path: Path,
     user_id: int,
-    class_id: str,
+    branch_id: str,
 ) -> str:
-    if class_id not in CLASS_NAMES:
-        return "轉職職業選擇無效。"
     with closing(_connect(database_path)) as connection, connection:
         player = _player(connection, user_id)
         if player is None:
             return "請先建立角色。"
+        class_id = player[1]
+        if branch_id not in class_branches(class_id):
+            return "分支選擇無效。"
         promotions = json.loads(player[5])
+        if branch_id in promotions:
+            return "已選擇此分支。"
         next_tier = len(promotions) + 1
         required_level = next_tier * 10
         if next_tier > 10 or player[2] < required_level:
             return f"需達 {required_level} 級才能進行下一次轉職。"
-        promotions.append(class_id)
+        promotions.append(branch_id)
         connection.execute(
             """
             UPDATE rpg_players
-            SET class_id = ?, promotions_json = ?
+            SET promotions_json = ?
             WHERE user_id = ?
             """,
-            (class_id, json.dumps(promotions), user_id),
+            (json.dumps(promotions), user_id),
         )
     return (
-        f"轉職成功：第 {next_tier} 階，現在的職業是「{CLASS_NAMES[class_id]}」。"
+        f"轉職成功：第 {next_tier} 階，"
+        f"現在是「{CLASS_NAMES.get(class_id, class_id)}」的"
+        f"「{branch_name(class_id, branch_id)}」。"
     )
 
 
@@ -609,7 +831,10 @@ def _guild_config(connection: sqlite3.Connection, guild_id: int) -> tuple:
     )
     return connection.execute(
         """
-        SELECT xp_rate, gold_rate, monster_offset
+        SELECT xp_rate, gold_rate, monster_offset,
+               monster_cooldown_minutes,
+               monster_respawn_minutes, dungeon_cooldown_minutes,
+               pvp_cooldown_minutes
         FROM rpg_guild_settings WHERE guild_id = ?
         """,
         (guild_id,),
@@ -622,23 +847,44 @@ def set_guild_config(
     xp_rate: float,
     gold_rate: float,
     monster_offset: int,
+    monster_cooldown_minutes: int = 30,
+    monster_respawn_minutes: int = 60,
+    dungeon_cooldown_minutes: int = 240,
+    pvp_cooldown_minutes: int = 60,
 ) -> None:
     if not 0.25 <= xp_rate <= 5 or not 0.25 <= gold_rate <= 5:
         raise ValueError("經驗與金幣倍率需介於 0.25 到 5。")
     if not -10 <= monster_offset <= 10:
         raise ValueError("怪物等級調整需介於 -10 到 10。")
+    if not 0 <= monster_cooldown_minutes <= 1440:
+        raise ValueError("怪物出生冷卻需介於 0 到 1440 分鐘。")
+    for name, value in (
+        ("monster_respawn_minutes", monster_respawn_minutes),
+        ("dungeon_cooldown_minutes", dungeon_cooldown_minutes),
+        ("pvp_cooldown_minutes", pvp_cooldown_minutes),
+    ):
+        if not 0 <= value <= 1440:
+            raise ValueError(f"{name} 需介於 0 到 1440 分鐘。")
     with closing(_connect(database_path)) as connection, connection:
         connection.execute(
             """
             INSERT INTO rpg_guild_settings (
-                guild_id, xp_rate, gold_rate, monster_offset
-            ) VALUES (?, ?, ?, ?)
+                guild_id, xp_rate, gold_rate, monster_offset,
+                monster_cooldown_minutes, monster_respawn_minutes,
+                dungeon_cooldown_minutes, pvp_cooldown_minutes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(guild_id) DO UPDATE SET
                 xp_rate = excluded.xp_rate,
                 gold_rate = excluded.gold_rate,
-                monster_offset = excluded.monster_offset
+                monster_offset = excluded.monster_offset,
+                monster_cooldown_minutes = excluded.monster_cooldown_minutes,
+                monster_respawn_minutes = excluded.monster_respawn_minutes,
+                dungeon_cooldown_minutes = excluded.dungeon_cooldown_minutes,
+                pvp_cooldown_minutes = excluded.pvp_cooldown_minutes
             """,
-            (guild_id, xp_rate, gold_rate, monster_offset),
+            (guild_id, xp_rate, gold_rate, monster_offset,
+             monster_cooldown_minutes, monster_respawn_minutes,
+             dungeon_cooldown_minutes, pvp_cooldown_minutes),
         )
 
 
@@ -680,6 +926,7 @@ def resolve_duel(
     database_path: Path,
     challenger_id: int,
     opponent_id: int,
+    forced: bool = False,
 ) -> str:
     now = time.time()
     with closing(_connect(database_path)) as connection:
@@ -689,30 +936,63 @@ def resolve_duel(
         if challenger is None or opponent is None:
             connection.rollback()
             return "雙方都必須先建立 RPG 角色。"
-        if challenger[8] > now or opponent[8] > now:
+        if not forced and (challenger[8] > now or opponent[8] > now):
             connection.rollback()
             return "其中一方的 PvP 冷卻尚未結束。"
         challenger_stats = _combat_stats(connection, challenger_id, challenger)
         opponent_stats = _combat_stats(connection, opponent_id, opponent)
-        challenger_score = (
-            challenger_stats[0] * 2
-            + challenger_stats[1] // 4
-            + challenger_stats[2]
-            + random.randint(0, 40)
-        )
-        opponent_score = (
-            opponent_stats[0] * 2
-            + opponent_stats[1] // 4
-            + opponent_stats[2]
-            + random.randint(0, 40)
-        )
-        winner_id = (
-            challenger_id if challenger_score >= opponent_score else opponent_id
-        )
+        challenger_health = challenger_stats[1]
+        opponent_health = opponent_stats[1]
+        turns: list[str] = []
+        winner_id = None
+        for round_index in range(1, 21):
+            # Challenger attacks
+            dmg, kind = _combat_roll(challenger_stats[0], opponent_stats[2])
+            opponent_health -= dmg
+            if kind == "miss":
+                turns.append(f"第 {round_index} 回合：{challenger[0]} 攻擊落空（缺卡！）。")
+            elif kind == "crit":
+                turns.append(
+                    f"第 {round_index} 回合：{challenger[0]} 暴擊！對 {opponent[0]} 造成 {dmg} 傷害。"
+                )
+            else:
+                turns.append(
+                    f"第 {round_index} 回合：{challenger[0]} 對 {opponent[0]} 造成 {dmg} 傷害。"
+                )
+            if opponent_health <= 0:
+                winner_id = challenger_id
+                turns.append(f"{opponent[0]} 被擊敗了！")
+                break
+            # Opponent attacks
+            mdmg, mkind = _combat_roll(opponent_stats[0], challenger_stats[2])
+            challenger_health -= mdmg
+            if mkind == "miss":
+                turns.append(f"{opponent[0]} 的攻擊落空（缺卡！）。")
+            elif mkind == "crit":
+                turns.append(
+                    f"第 {round_index} 回合：{opponent[0]} 暴擊！對 {challenger[0]} 造成 {mdmg} 傷害。（{challenger[0]} 剩餘血量 {max(0, challenger_health)}）"
+                )
+            else:
+                turns.append(
+                    f"第 {round_index} 回合：{opponent[0]} 攻擊 {challenger[0]}，造成 {mdmg} 傷害。（{challenger[0]} 剩餘血量 {max(0, challenger_health)}）"
+                )
+            if challenger_health <= 0:
+                winner_id = opponent_id
+                turns.append(f"{challenger[0]} 被擊敗了！")
+                break
+        if winner_id is None:
+            winner_id = (
+                challenger_id if challenger_health > opponent_health else opponent_id
+            )
+            turns.append("戰鬥達到回合上限，血量較多者獲勝。")
         loser_id = opponent_id if winner_id == challenger_id else challenger_id
         winner = challenger if winner_id == challenger_id else opponent
+        loser = opponent if loser_id == opponent_id else challenger
         xp_reward = 50 + int(winner[2]) * 3
         gold_reward = 40 + int(winner[2]) * 2
+        if forced:
+            xp_reward = xp_reward // 2
+            gold_reward = gold_reward // 2
         new_level, new_xp = _award_xp(int(winner[2]), int(winner[3]), xp_reward)
         connection.execute(
             """
@@ -722,17 +1002,24 @@ def resolve_duel(
             """,
             (new_level, new_xp, gold_reward, now + 3600, winner_id),
         )
-        connection.execute(
-            "UPDATE rpg_players SET next_pvp_at = ? WHERE user_id = ?",
-            (now + 3600, loser_id),
-        )
+        if not forced:
+            connection.execute(
+                "UPDATE rpg_players SET next_pvp_at = ? WHERE user_id = ?",
+                (now + 3600, loser_id),
+            )
         connection.commit()
     winner_name = discord.utils.escape_markdown(str(winner[0]))
-    loser = opponent if loser_id == opponent_id else challenger
     loser_name = discord.utils.escape_markdown(str(loser[0]))
+    highlight = "\n".join(turns[-6:])
+    suffix = (
+        "（單方對戰：勝者獎勵減半，敗者不受 PvP 冷卻懲罰）"
+        if forced
+        else "；雙方 PvP 冷卻 1 小時。"
+    )
     return (
-        f"🏆 **{winner_name}** 獲勝！**{loser_name}** 落敗。\n"
-        f"勝者獲得 {xp_reward} 經驗與 {gold_reward} 金幣；雙方 PvP 冷卻 1 小時。"
+        f"🏆 **{winner_name}** 戰勝 **{loser_name}**！（**{loser_name}** 落敗）\n"
+        f"{highlight}\n"
+        f"勝者獲得 {xp_reward} 經驗與 {gold_reward} 金幣{suffix}"
     )
 
 
@@ -1064,16 +1351,33 @@ def register_rpg_features(
             )
 
     class PromotionSelect(discord.ui.Select):
-        def __init__(self, owner_id: int, next_tier: int) -> None:
+        def __init__(
+            self,
+            owner_id: int,
+            next_tier: int,
+            base_class: str,
+        ) -> None:
             self.owner_id = owner_id
+            self.base_class = base_class
+            options = [
+                discord.SelectOption(
+                    label=branch_name(base_class, branch_id),
+                    value=branch_id,
+                    description=f"第 {index} 階分支",
+                )
+                for index, branch_id in enumerate(
+                    class_branches(base_class),
+                    start=1,
+                )
+            ]
             super().__init__(
-                placeholder=f"選擇第 {next_tier} 階轉職職業",
+                placeholder=(
+                    f"選擇第 {next_tier} 階分支"
+                    f"（{CLASS_NAMES.get(base_class, base_class)}）"
+                ),
                 min_values=1,
                 max_values=1,
-                options=[
-                    discord.SelectOption(label=label, value=class_id)
-                    for class_id, label in CLASS_NAMES.items()
-                ],
+                options=options,
             )
 
         async def callback(self, interaction: discord.Interaction) -> None:
@@ -1085,9 +1389,14 @@ def register_rpg_features(
             await interaction.response.send_message(result, ephemeral=True)
 
     class PromotionView(OwnedView):
-        def __init__(self, owner_id: int, next_tier: int) -> None:
+        def __init__(
+            self,
+            owner_id: int,
+            next_tier: int,
+            base_class: str,
+        ) -> None:
             super().__init__(owner_id)
-            self.add_item(PromotionSelect(owner_id, next_tier))
+            self.add_item(PromotionSelect(owner_id, next_tier, base_class))
 
     class PvPTarget(discord.ui.UserSelect):
         def __init__(self, challenger_id: int) -> None:
@@ -1131,6 +1440,17 @@ def register_rpg_features(
                     ephemeral=True,
                 )
                 return
+            promotions = json.loads(opponent[5])
+            branch_names = [
+                branch_name(opponent[1], value) for value in promotions[-3:]
+            ]
+            profile_lines = [
+                f"名字：{discord.utils.escape_markdown(opponent[0])}",
+                f"職業：{CLASS_NAMES.get(opponent[1], opponent[1])}",
+                f"分支：{'、'.join(branch_names) if branch_names else '尚未選擇'}",
+                f"等級：{opponent[2]}/{MAX_LEVEL}",
+                f"金幣：{opponent[4]}",
+            ]
             await interaction.response.defer(ephemeral=True)
             view = DuelInvitationView(
                 database_path,
@@ -1139,8 +1459,10 @@ def register_rpg_features(
             )
             try:
                 view.message = await interaction.channel.send(
-                    f"{target.mention}，{interaction.user.mention} 向你發起 1v1 PvP，"
-                    "請在 3 分鐘內接受或拒絕。",
+                    f"{target.mention}，{interaction.user.mention} 向你發起 1v1 PvP！\n"
+                    "【對手資料】\n" + "\n".join(profile_lines)
+                    + "\n\n請在 3 分鐘內選擇「對戰」接受，或「取消」拒絕。"
+                    "\n（若你不接受，發起者可選「單方對戰」，但獎勵減半、對方不受冷卻懲罰。）",
                     view=view,
                     allowed_mentions=discord.AllowedMentions(users=[target]),
                 )
@@ -1171,7 +1493,7 @@ def register_rpg_features(
             self.target_id = target_id
             self.message: discord.Message | None = None
 
-        @discord.ui.button(label="接受挑戰", style=discord.ButtonStyle.danger)
+        @discord.ui.button(label="對戰", style=discord.ButtonStyle.danger)
         async def accept(
             self,
             interaction: discord.Interaction,
@@ -1197,7 +1519,34 @@ def register_rpg_features(
             )
             self.stop()
 
-        @discord.ui.button(label="拒絕", style=discord.ButtonStyle.secondary)
+        @discord.ui.button(label="單方對戰", style=discord.ButtonStyle.primary)
+        async def force(
+            self,
+            interaction: discord.Interaction,
+            _button: discord.ui.Button,
+        ) -> None:
+            _ = _button
+            if interaction.user.id != self.challenger_id:
+                await interaction.response.send_message(
+                    "只有發起挑戰的玩家可以單方對戰。",
+                    ephemeral=True,
+                )
+                return
+            await interaction.response.defer()
+            result = resolve_duel(
+                self.database_path,
+                self.challenger_id,
+                self.target_id,
+                forced=True,
+            )
+            await interaction.edit_original_response(
+                content=result,
+                view=None,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            self.stop()
+
+        @discord.ui.button(label="取消", style=discord.ButtonStyle.secondary)
         async def decline(
             self,
             interaction: discord.Interaction,
@@ -1211,7 +1560,7 @@ def register_rpg_features(
                 )
                 return
             await interaction.response.edit_message(
-                content="PvP 挑戰已拒絕。",
+                content="PvP 挑戰已取消。",
                 view=None,
             )
             self.stop()
@@ -1241,6 +1590,14 @@ def register_rpg_features(
                         label="調整伺服器玩家數值",
                         value="player",
                     ),
+                    discord.SelectOption(
+                        label="管理帳號（重製/切換/改名）",
+                        value="account",
+                    ),
+                    discord.SelectOption(
+                        label="授予/撤回隱藏職業",
+                        value="hidden",
+                    ),
                 ],
             )
 
@@ -1262,6 +1619,18 @@ def register_rpg_features(
                 await interaction.response.send_modal(
                     RPGSettingsModal(*config)
                 )
+            elif self.values[0] == "account":
+                await interaction.response.send_message(
+                    "選擇要管理的伺服器成員：",
+                    view=AdminAccountTargetView(interaction.user.id),
+                    ephemeral=True,
+                )
+            elif self.values[0] == "hidden":
+                await interaction.response.send_message(
+                    "選擇要管理隱藏職業的伺服器成員：",
+                    view=AdminHiddenTargetView(interaction.user.id),
+                    ephemeral=True,
+                )
             else:
                 await interaction.response.send_message(
                     "選擇要調整的伺服器成員：",
@@ -1281,17 +1650,41 @@ def register_rpg_features(
             label="怪物等級調整（-10–10）",
             max_length=3,
         )
+        monster_cooldown = discord.ui.TextInput(
+            label="怪物出生冷卻（分鐘，0 代表關閉）",
+            max_length=4,
+        )
+        monster_respawn = discord.ui.TextInput(
+            label="野外怪物重生間隔（分鐘，0 代表關閉）",
+            max_length=4,
+        )
+        dungeon_cooldown = discord.ui.TextInput(
+            label="地城冷卻（分鐘，0 代表關閉）",
+            max_length=4,
+        )
+        pvp_cooldown = discord.ui.TextInput(
+            label="PvP 冷卻（分鐘，0 代表關閉）",
+            max_length=4,
+        )
 
         def __init__(
             self,
             current_xp: float,
             current_gold: float,
             current_offset: int,
+            current_cooldown: int,
+            current_respawn: int,
+            current_dungeon: int,
+            current_pvp: int,
         ) -> None:
             super().__init__()
             self.xp_rate.default = str(current_xp)
             self.gold_rate.default = str(current_gold)
             self.monster_offset.default = str(current_offset)
+            self.monster_cooldown.default = str(current_cooldown)
+            self.monster_respawn.default = str(current_respawn)
+            self.dungeon_cooldown.default = str(current_dungeon)
+            self.pvp_cooldown.default = str(current_pvp)
 
         async def on_submit(self, interaction: discord.Interaction) -> None:
             if not _is_guild_admin(interaction) or interaction.guild_id is None:
@@ -1307,6 +1700,10 @@ def register_rpg_features(
                     float(self.xp_rate.value),
                     float(self.gold_rate.value),
                     int(self.monster_offset.value),
+                    int(self.monster_cooldown.value),
+                    int(self.monster_respawn.value),
+                    int(self.dungeon_cooldown.value),
+                    int(self.pvp_cooldown.value),
                 )
             except ValueError as error:
                 await interaction.response.send_message(
@@ -1315,7 +1712,7 @@ def register_rpg_features(
                 )
                 return
             await interaction.response.send_message(
-                "已更新本伺服器 RPG 經驗、金幣及怪物等級設定。",
+                "已更新本伺服器 RPG 經驗、金幣、怪物等級、怪物重生、地城與 PvP 冷卻設定。",
                 ephemeral=True,
             )
 
@@ -1401,15 +1798,209 @@ def register_rpg_features(
                 self.user_id,
             )
 
+
+    class AdminAccountTarget(discord.ui.UserSelect):
+        def __init__(self, owner_id: int) -> None:
+            self.owner_id = owner_id
+            super().__init__(
+                placeholder="選擇伺服器玩家",
+                min_values=1,
+                max_values=1,
+            )
+
+        async def callback(self, interaction: discord.Interaction) -> None:
+            if (
+                interaction.user.id != self.owner_id
+                or not _is_guild_admin(interaction)
+                or not isinstance(self.values[0], discord.Member)
+            ):
+                await interaction.response.send_message(
+                    "此功能只允許伺服器管理員選擇伺服器成員。",
+                    ephemeral=True,
+                )
+                return
+            await interaction.response.send_modal(
+                AccountManagementModal(database_path, self.values[0].id)
+            )
+
+
+    class AdminAccountTargetView(discord.ui.View):
+        def __init__(self, owner_id: int) -> None:
+            super().__init__(timeout=180)
+            self.owner_id = owner_id
+            self.add_item(AdminAccountTarget(owner_id))
+
+        async def interaction_check(self, interaction: discord.Interaction) -> bool:
+            if interaction.user.id == self.owner_id:
+                return True
+            await interaction.response.send_message(
+                "這個面板只屬於開啟它的管理員。",
+                ephemeral=True,
+            )
+            return False
+
+
+    class AdminHiddenTarget(discord.ui.UserSelect):
+        def __init__(self, owner_id: int) -> None:
+            self.owner_id = owner_id
+            super().__init__(
+                placeholder="選擇伺服器玩家",
+                min_values=1,
+                max_values=1,
+            )
+
+        async def callback(self, interaction: discord.Interaction) -> None:
+            if (
+                interaction.user.id != self.owner_id
+                or not _is_guild_admin(interaction)
+                or not isinstance(self.values[0], discord.Member)
+            ):
+                await interaction.response.send_message(
+                    "此功能只允許伺服器管理員選擇伺服器成員。",
+                    ephemeral=True,
+                )
+                return
+            await interaction.response.send_modal(
+                HiddenClassModal(database_path, self.values[0].id)
+            )
+
+
+    class AdminHiddenTargetView(discord.ui.View):
+        def __init__(self, owner_id: int) -> None:
+            super().__init__(timeout=180)
+            self.owner_id = owner_id
+            self.add_item(AdminHiddenTarget(owner_id))
+
+        async def interaction_check(self, interaction: discord.Interaction) -> bool:
+            if interaction.user.id == self.owner_id:
+                return True
+            await interaction.response.send_message(
+                "這個面板只屬於開啟它的管理員。",
+                ephemeral=True,
+            )
+            return False
+
+
+    class AccountManagementModal(discord.ui.Modal, title="管理帳號"):
+        action = discord.ui.Select(
+            placeholder="選擇帳號操作",
+            min_values=1,
+            max_values=1,
+            options=[
+                discord.SelectOption(
+                    label="重製帳號",
+                    value="reset",
+                    description="清除進度、裝備、分支與隱藏職業",
+                ),
+                discord.SelectOption(
+                    label="切換帳號（改名）",
+                    value="rename",
+                    description="變更角色名稱",
+                ),
+            ],
+        )
+        name = discord.ui.TextInput(
+            label="新角色名稱（改名時填寫）",
+            required=False,
+            max_length=24,
+        )
+
+        def __init__(self, database_path: Path, user_id: int) -> None:
+            super().__init__()
+            self.database_path = database_path
+            self.user_id = user_id
+
+        async def on_submit(self, interaction: discord.Interaction) -> None:
+            if not _is_guild_admin(interaction):
+                await interaction.response.send_message(
+                    "此功能只允許伺服器管理員使用。",
+                    ephemeral=True,
+                )
+                return
+            action = self.action.values[0]
+            if action == "reset":
+                result = reset_player(self.database_path, self.user_id)
+            else:
+                if not self.name.value:
+                    await interaction.response.send_message(
+                        "改名需要填寫新角色名稱。",
+                        ephemeral=True,
+                    )
+                    return
+                result = rename_player(self.database_path, self.user_id, self.name.value)
+            await interaction.response.send_message(result, ephemeral=True)
+            logger.info(
+                "RPG admin account action guild=%s actor=%s target=%s action=%s",
+                interaction.guild_id,
+                interaction.user.id,
+                self.user_id,
+                action,
+            )
+
+
+    class HiddenClassModal(discord.ui.Modal, title="隱藏職業管理"):
+        class_choice = discord.ui.Select(
+            placeholder="選擇隱藏職業",
+            min_values=1,
+            max_values=1,
+            options=[
+                discord.SelectOption(
+                    label=label,
+                    value=class_id,
+                    description=f"強度倍率 {power:.2f}",
+                )
+                for class_id, (label, power) in HIDDEN_CLASSES.items()
+            ],
+        )
+        grant = discord.ui.Select(
+            placeholder="選擇授予或撤回",
+            min_values=1,
+            max_values=1,
+            options=[
+                discord.SelectOption(label="授予隱藏職業", value="grant"),
+                discord.SelectOption(label="撤回隱藏職業", value="revoke"),
+            ],
+        )
+
+        def __init__(self, database_path: Path, user_id: int) -> None:
+            super().__init__()
+            self.database_path = database_path
+            self.user_id = user_id
+
+        async def on_submit(self, interaction: discord.Interaction) -> None:
+            if not _is_guild_admin(interaction):
+                await interaction.response.send_message(
+                    "此功能只允許伺服器管理員使用。",
+                    ephemeral=True,
+                )
+                return
+            class_id = self.class_choice.values[0]
+            if self.grant.values[0] == "grant":
+                result = grant_hidden_class(self.database_path, self.user_id, class_id)
+            else:
+                result = revoke_hidden_class(self.database_path, self.user_id, class_id)
+            await interaction.response.send_message(result, ephemeral=True)
+            logger.info(
+                "RPG admin hidden class guild=%s actor=%s target=%s class=%s action=%s",
+                interaction.guild_id,
+                interaction.user.id,
+                self.user_id,
+                class_id,
+                self.grant.values[0],
+            )
+
+
     def _is_guild_admin(interaction: discord.Interaction) -> bool:
         return bool(
             interaction.guild is not None
             and interaction.permissions.manage_guild
         )
 
+
     def _read_player(path: Path, user_id: int) -> tuple | None:
         with closing(_connect(path)) as connection:
             return _player(connection, user_id)
+
 
     def _read_guild_config(path: Path, guild_id: int) -> tuple:
         with closing(_connect(path)) as connection, connection:
@@ -1426,17 +2017,25 @@ def register_rpg_features(
                 ephemeral=True,
             )
             return
+        base_class = player[1]
         promotions = json.loads(player[5])
+        branch_names = [
+            branch_name(base_class, value) for value in promotions[-3:]
+        ]
         promotion_text = (
-            "、".join(CLASS_NAMES.get(value, value) for value in promotions[-3:])
-            if promotions
-            else "尚未轉職"
+            "、".join(branch_names)
+            if branch_names
+            else "尚未選擇分支"
         )
         embed = discord.Embed(
             title=f"冒險者：{discord.utils.escape_markdown(player[0])}",
             color=discord.Color.green(),
         )
-        embed.add_field(name="職業", value=CLASS_NAMES.get(player[1], player[1]))
+        embed.add_field(
+            name="基本職業",
+            value=CLASS_NAMES.get(base_class, base_class),
+        )
+        embed.add_field(name="分支進階", value=promotion_text, inline=False)
         embed.add_field(name="等級", value=f"{player[2]}/{MAX_LEVEL}")
         embed.add_field(
             name="經驗",
@@ -1479,12 +2078,19 @@ def register_rpg_features(
             remaining = max(1, (int(result["seconds"]) + 59) // 60)
             return f"冷卻中，約 {remaining} 分鐘後可再次挑戰。"
         if status == "lost":
+            turns = result.get("turns", [])
+            tail = "\n".join(turns[-6:]) if turns else ""
             return (
-                f"挑戰失敗，已通過 {result['cleared']}/{result['floors']} 個關卡。"
+                f"挑戰失敗，已通過 {result['cleared']}/{result['floors']} 個關卡。\n"
+                f"{tail}\n"
                 "休整後再來挑戰吧。"
             )
         activity_name = "地城" if result["activity"] == "dungeon" else "野外探索"
+        turns = result.get("turns", [])
+        highlight = "\n".join(turns[-4:]) if turns else ""
         message = (
+            f"⚔️ **{activity_name}戰鬥紀錄**\n"
+            f"{highlight}\n"
             f"✅ {activity_name}完成！擊敗 {result['monster']} "
             f"Lv.{result['monster_level']}，"
             f"獲得 {result['xp']} 經驗、{result['gold']} 金幣。\n"
@@ -1519,9 +2125,11 @@ def register_rpg_features(
                 ephemeral=True,
             )
             return
+        base_class = player[1]
         await interaction.response.send_message(
-            f"選擇第 {next_tier} 階轉職職業：",
-            view=PromotionView(interaction.user.id, next_tier),
+            f"現在的職業：{CLASS_NAMES.get(base_class, base_class)}\n"
+            f"選擇第 {next_tier} 階的分支（不會更換基本職業）：",
+            view=PromotionView(interaction.user.id, next_tier, base_class),
             ephemeral=True,
         )
 
@@ -1583,7 +2191,7 @@ def register_rpg_features(
                 color=discord.Color.blurple(),
             ),
             view=MainRPGView(interaction.user.id),
-            ephemeral=True,
+            ephemeral=False,
         )
 
     @client.tree.command(
@@ -1598,4 +2206,49 @@ def register_rpg_features(
             "RPG 管理員面板：管理本伺服器規則或調整玩家數值。",
             view=AdminView(interaction.user.id),
             ephemeral=True,
+            )
+
+
+def reset_player(database_path: Path, user_id: int) -> str:
+    with closing(_connect(database_path)) as connection, connection:
+        player = _player(connection, user_id)
+        if player is None:
+            return "該成員尚未建立 RPG 角色。"
+        connection.execute(
+            "DELETE FROM rpg_equipment WHERE user_id = ?",
+            (user_id,),
         )
+        connection.execute(
+            "DELETE FROM rpg_inventory WHERE user_id = ?",
+            (user_id,),
+        )
+        connection.execute(
+            "DELETE FROM rpg_hidden_grants WHERE user_id = ?",
+            (user_id,),
+        )
+        connection.execute(
+            """
+            UPDATE rpg_players
+            SET class_id = 'warrior', level = 1, xp = 0, gold = 0,
+                promotions_json = '[]',
+                next_adventure_at = 0, next_dungeon_at = 0, next_pvp_at = 0
+            WHERE user_id = ?
+            """,
+            (user_id,),
+        )
+    return "帳號已重製（已清除進度、裝備、分支與隱藏職業，基本職業回到戰士 Lv.1）。"
+
+
+def rename_player(database_path: Path, user_id: int, new_name: str) -> str:
+    new_name = new_name.strip()
+    if not 2 <= len(new_name) <= 24:
+        return "角色名稱需為 2 到 24 個字元。"
+    with closing(_connect(database_path)) as connection, connection:
+        player = _player(connection, user_id)
+        if player is None:
+            return "該成員尚未建立 RPG 角色。"
+        connection.execute(
+            "UPDATE rpg_players SET character_name = ? WHERE user_id = ?",
+            (new_name, user_id),
+        )
+    return f"角色名稱已改為「{new_name}」。"
