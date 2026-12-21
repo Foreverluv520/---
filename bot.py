@@ -538,22 +538,31 @@ def initialize_giveaway_database() -> None:
                 channel_id INTEGER NOT NULL,
                 message_id INTEGER,
                 prize TEXT NOT NULL,
+                description TEXT,
                 winner_count INTEGER NOT NULL,
+                participant_count INTEGER NOT NULL DEFAULT 0,
                 ends_at REAL NOT NULL,
+                started_at REAL,
                 status TEXT NOT NULL DEFAULT 'active',
                 winners_json TEXT NOT NULL DEFAULT '[]',
-                announced_at REAL
+                announced_at REAL,
+                notification_channel_id INTEGER,
+                notify_role_id INTEGER,
+                custom_notification_message TEXT,
+                notification_sent INTEGER DEFAULT 0,
+                reaction_enabled INTEGER DEFAULT 0
             )
             """
         )
         # Add missing columns for existing databases (migration)
         _add_column_if_missing(connection, "giveaways", "description", "TEXT")
         _add_column_if_missing(connection, "giveaways", "participant_count", "INTEGER NOT NULL DEFAULT 0")
+        _add_column_if_missing(connection, "giveaways", "ended_at", "REAL")
+        _add_column_if_missing(connection, "giveaways", "started_at", "REAL")
         _add_column_if_missing(connection, "giveaways", "notification_channel_id", "INTEGER")
         _add_column_if_missing(connection, "giveaways", "notify_role_id", "INTEGER")
         _add_column_if_missing(connection, "giveaways", "custom_notification_message", "TEXT")
         _add_column_if_missing(connection, "giveaways", "notification_sent", "INTEGER DEFAULT 0")
-        _add_column_if_missing(connection, "giveaways", "ended_at", "REAL")
         _add_column_if_missing(
             connection, "giveaways", "reaction_enabled", "INTEGER DEFAULT 0"
         )
@@ -2043,17 +2052,53 @@ def register_giveaway_features(
                     if giveaway[2] != "active" or giveaway[1] <= time.time():
                         outcome = "closed"
                     else:
-                        try:
+                        # 檢查是否已經參加
+                        already = connection.execute(
+                            """
+                            SELECT 1 FROM giveaway_entries
+                            WHERE giveaway_id = ? AND user_id = ?
+                            """,
+                            (giveaway_id, interaction.user.id),
+                        ).fetchone()
+                        if already is not None:
+                            # 已參加 → 取消參加
                             connection.execute(
                                 """
-                                INSERT INTO giveaway_entries (giveaway_id, user_id)
-                                VALUES (?, ?)
+                                DELETE FROM giveaway_entries
+                                WHERE giveaway_id = ? AND user_id = ?
                                 """,
                                 (giveaway_id, interaction.user.id),
                             )
-                            outcome = "joined"
-                        except sqlite3.IntegrityError:
-                            outcome = "already_joined"
+                            connection.execute(
+                                """
+                                UPDATE giveaways
+                                SET participant_count = MAX(0, participant_count - 1)
+                                WHERE giveaway_id = ?
+                                """,
+                                (giveaway_id,),
+                            )
+                            outcome = "left"
+                        else:
+                            # 未參加 → 加入
+                            try:
+                                connection.execute(
+                                    """
+                                    INSERT INTO giveaway_entries (giveaway_id, user_id)
+                                    VALUES (?, ?)
+                                    """,
+                                    (giveaway_id, interaction.user.id),
+                                )
+                                connection.execute(
+                                    """
+                                    UPDATE giveaways
+                                    SET participant_count = participant_count + 1
+                                    WHERE giveaway_id = ?
+                                    """,
+                                    (giveaway_id,),
+                                )
+                                outcome = "joined"
+                            except sqlite3.IntegrityError:
+                                outcome = "already_joined"
                 connection.commit()
         except sqlite3.Error:
             logger.exception("Could not save giveaway entry")
@@ -2067,17 +2112,93 @@ def register_giveaway_features(
             "not_found": "找不到這個抽獎。",
             "closed": "這個抽獎已結束或已到截止時間。",
             "already_joined": "你已經參加過這個抽獎。",
+            "joined": "你已成功報名，抽獎截止後將自動開獎。",
+            "left": "你已取消參加這個抽獎。",
         }
-        if outcome == "joined":
+        if outcome in ("joined", "left"):
             await interaction.followup.send(
                 embed=discord.Embed(
-                    title="✓ 已參加抽獎",
-                    description="你已成功報名，抽獎截止後將自動開獎。",
-                    color=discord.Color.red(),
+                    title=("✓ 已參加抽獎" if outcome == "joined" else "✕ 已取消參加"),
+                    description=messages[outcome],
+                    color=discord.Color.green() if outcome == "joined" else discord.Color.orange(),
                 ),
-                view=GiveawayJoinedView(),
                 ephemeral=True,
             )
+            # 更新抽獎訊息的參與人數與倒數
+            try:
+                with closing(
+                    sqlite3.connect(database_path, timeout=10)
+                ) as connection:
+                    row = connection.execute(
+                        """
+                        SELECT channel_id, message_id, ends_at, prize, winner_count
+                        FROM giveaways
+                        WHERE giveaway_id = ?
+                        """,
+                        (giveaway_id,),
+                    ).fetchone()
+                    participant_count = connection.execute(
+                        """
+                        SELECT COUNT(*) FROM giveaway_entries
+                        WHERE giveaway_id = ?
+                        """,
+                        (giveaway_id,),
+                    ).fetchone()[0]
+                if row is not None:
+                    channel_id, message_id, ends_at_db, prize_db, winner_count_db = row
+                    channel = interaction.guild.get_channel(channel_id) if interaction.guild else None
+                    if channel is None and channel_id is not None:
+                        try:
+                            channel = await interaction.client.fetch_channel(channel_id)
+                        except discord.HTTPException:
+                            channel = None
+                    if channel is not None and message_id is not None:
+                        try:
+                            message = await channel.fetch_message(message_id)
+                            from datetime import timezone, timedelta
+                            TAIWAN_TZ = timezone(timedelta(hours=8))
+                            ends_at_tw = datetime.fromtimestamp(ends_at_db, tz=TAIWAN_TZ)
+                            weekday_names = ["一", "二", "三", "四", "五", "六", "日"]
+                            weekday_str = weekday_names[ends_at_tw.weekday()]
+                            ends_at_formatted = ends_at_tw.strftime("%Y年%m月%d日（週%s）%H:%M") % weekday_str
+                            now_ts = time.time()
+                            remaining = max(0, int(ends_at_db - now_ts))
+                            remaining_hours = remaining // 3600
+                            remaining_minutes = (remaining % 3600) // 60
+                            countdown_text = f"⏳ 剩餘 {remaining_hours} 小時 {remaining_minutes} 分鐘"
+                            new_embed = discord.Embed(
+                                title="🎉 抽獎",
+                                color=discord.Color.gold(),
+                            )
+                            new_embed.add_field(
+                                name="📝 活動說明",
+                                value=f"按下下方按鈕參加抽獎。抽獎會在截止後自動進行。",
+                                inline=False,
+                            )
+                            new_embed.add_field(
+                                name="📋 相關資訊",
+                                value=(
+                                    f"👤 發起者：{interaction.user.mention}\n"
+                                    f"🎁 獎項：**{discord.utils.escape_markdown(prize_db)}**\n"
+                                    f"🏆 獲獎者數量：**{winner_count_db}**\n"
+                                    f"👥 參與人數：**{participant_count}**\n"
+                                    f"🕒 開獎時間：{ends_at_formatted}\n"
+                                    f"{countdown_text}"
+                                ),
+                                inline=False,
+                            )
+                            new_embed.set_footer(text=f"抽獎 ID：{giveaway_id}")
+                            new_view = GiveawayView(giveaway_id, participant_count)
+                            await message.edit(
+                                embed=new_embed,
+                                view=new_view,
+                                allowed_mentions=discord.AllowedMentions.none(),
+                            )
+                            client.add_view(new_view, message_id=message_id)
+                        except (discord.NotFound, discord.HTTPException):
+                            pass
+            except sqlite3.Error:
+                logger.exception("Could not refresh giveaway embed after join")
         else:
             await interaction.followup.send(
                 embed=discord.Embed(
@@ -2267,9 +2388,9 @@ def register_giveaway_features(
         )
 
     class GiveawayJoinButton(discord.ui.Button):
-        def __init__(self, giveaway_id: str, disabled: bool = False) -> None:
+        def __init__(self, giveaway_id: str, participant_count: int = 0, disabled: bool = False) -> None:
             super().__init__(
-                label="參加抽獎",
+                label=f"🎉 參與人數 ({participant_count})",
                 style=discord.ButtonStyle.success,
                 custom_id=f"giveaway:join:{giveaway_id}",
                 disabled=disabled,
@@ -2293,7 +2414,7 @@ def register_giveaway_features(
     class GiveawayParticipantsButton(discord.ui.Button):
         def __init__(self, giveaway_id: str) -> None:
             super().__init__(
-                label="查看參加者",
+                label="ℹ️ 查看參與者",
                 style=discord.ButtonStyle.secondary,
                 custom_id=f"giveaway:participants:{giveaway_id}",
             )
@@ -2305,7 +2426,7 @@ def register_giveaway_features(
     class GiveawayEndButton(discord.ui.Button):
         def __init__(self, giveaway_id: str) -> None:
             super().__init__(
-                label="結束抽獎",
+                label="🟥 結束抽獎",
                 style=discord.ButtonStyle.danger,
                 custom_id=f"giveaway:end:{giveaway_id}",
             )
@@ -2315,16 +2436,16 @@ def register_giveaway_features(
             await handle_giveaway_end(self.giveaway_id, interaction)
 
     class GiveawayView(discord.ui.View):
-        def __init__(self, giveaway_id: str, disabled: bool = False) -> None:
+        def __init__(self, giveaway_id: str, participant_count: int = 0, disabled: bool = False) -> None:
             super().__init__(timeout=None)
-            self.add_item(GiveawayJoinButton(giveaway_id, disabled))
+            self.add_item(GiveawayJoinButton(giveaway_id, participant_count, disabled))
             self.add_item(GiveawayParticipantsButton(giveaway_id))
             self.add_item(GiveawayEndButton(giveaway_id))
 
     class GiveawayRerollButton(discord.ui.Button):
         def __init__(self, giveaway_id: str) -> None:
             super().__init__(
-                label="重新抽獎",
+                label="🔄 重抽",
                 style=discord.ButtonStyle.primary,
                 custom_id=f"giveaway:reroll:{giveaway_id}",
             )
@@ -2611,18 +2732,23 @@ def register_giveaway_features(
             "SELECT message_id, role_id, label FROM role_panels"
         ).fetchall()
 
-    for giveaway_id, message_id in active_giveaways:
-        view = GiveawayView(giveaway_id)
-        client.add_view(view, message_id=message_id)
-        registered_giveaway_views[giveaway_id] = view
-    for giveaway_id, message_id in completed_giveaways:
-        view = GiveawayResultView(giveaway_id)
-        client.add_view(view, message_id=message_id)
-        registered_giveaway_result_views[giveaway_id] = view
-    for message_id, role_id, label in role_panels:
-        view = RoleToggleView(role_id, label)
-        client.add_view(view, message_id=message_id)
-        registered_role_views[message_id] = view
+        for giveaway_id, message_id in active_giveaways:
+            pc_row = connection.execute(
+                "SELECT participant_count FROM giveaways WHERE giveaway_id = ?",
+                (giveaway_id,),
+            ).fetchone()
+            participant_count = pc_row[0] if pc_row else 0
+            view = GiveawayView(giveaway_id, participant_count)
+            client.add_view(view, message_id=message_id)
+            registered_giveaway_views[giveaway_id] = view
+        for giveaway_id, message_id in completed_giveaways:
+            view = GiveawayResultView(giveaway_id)
+            client.add_view(view, message_id=message_id)
+            registered_giveaway_result_views[giveaway_id] = view
+        for message_id, role_id, label in role_panels:
+            view = RoleToggleView(role_id, label)
+            client.add_view(view, message_id=message_id)
+            registered_role_views[message_id] = view
 
     async def draw_giveaway(giveaway_id: str) -> bool:
         try:
@@ -2632,7 +2758,7 @@ def register_giveaway_features(
                 connection.execute("BEGIN IMMEDIATE")
                 giveaway = connection.execute(
                     """
-                    SELECT guild_id, winner_count, ends_at, status
+                    SELECT guild_id, prize, winner_count, ends_at, status
                     FROM giveaways
                     WHERE giveaway_id = ?
                     """,
@@ -2640,8 +2766,8 @@ def register_giveaway_features(
                 ).fetchone()
                 if (
                     giveaway is None
-                    or giveaway[3] != "active"
-                    or giveaway[2] > time.time()
+                    or giveaway[4] != "active"
+                    or giveaway[3] > time.time()
                 ):
                     connection.rollback()
                     return False
@@ -2659,7 +2785,7 @@ def register_giveaway_features(
                 ]
                 winners = random.SystemRandom().sample(
                     entries,
-                    min(giveaway[1], len(entries)),
+                    min(giveaway[2], len(entries)),
                 )
                 connection.execute(
                     """
@@ -2697,13 +2823,67 @@ def register_giveaway_features(
                 f"中獎人數：{len(winners)}",
             ),
         )
+        # 發送抽獎通知
+        try:
+            with closing(
+                sqlite3.connect(database_path, timeout=10)
+            ) as connection:
+                notif = connection.execute(
+                    """
+                    SELECT notification_channel_id, notify_role_id,
+                           custom_notification_message, notification_sent
+                    FROM giveaways WHERE giveaway_id = ?
+                    """,
+                    (giveaway_id,),
+                ).fetchone()
+            if notif and notif[3] == 0:
+                notify_channel_id, notify_role_id, custom_msg, _ = notif
+                notify_channel = client.get_channel(notify_channel_id) if notify_channel_id else None
+                if notify_channel is None and notify_channel_id:
+                    try:
+                        notify_channel = await client.fetch_channel(notify_channel_id)
+                    except discord.HTTPException:
+                        notify_channel = None
+                target_channel = notify_channel if isinstance(notify_channel, (discord.TextChannel, discord.Thread)) else None
+                role_mention = f"<@&{notify_role_id}>" if notify_role_id else ""
+                content_parts = []
+                if custom_msg:
+                    content_parts.append(custom_msg)
+                if role_mention:
+                    content_parts.append(role_mention)
+                if not content_parts:
+                    content_parts.append(f"🎉 抽獎結束！得主已誕生：<@{winners[0]}>" if winners else "🎉 抽獎結束，但沒有參加者。")
+                winner_mentions = "\n".join(f"🏆 <@{uid}>" for uid in winners) if winners else "無參加者"
+                notif_embed = discord.Embed(
+                    title="🎉 抽獎通知",
+                    description=f"🎁 獎項：{giveaway[1]}\n{winner_mentions}",
+                    color=discord.Color.gold(),
+                )
+                notif_embed.set_footer(text=f"抽獎 ID：{giveaway_id}")
+                if target_channel:
+                    await target_channel.send(
+                        content="\n".join(content_parts),
+                        embed=notif_embed,
+                        allowed_mentions=discord.AllowedMentions.all(),
+                    )
+                with closing(
+                    sqlite3.connect(database_path, timeout=10)
+                ) as connection:
+                    connection.execute(
+                        "UPDATE giveaways SET notification_sent = 1 WHERE giveaway_id = ?",
+                        (giveaway_id,),
+                    )
+        except Exception:
+            logger.exception("Could not send giveaway notification")
         return True
 
     async def announce_giveaway(giveaway_id: str) -> None:
         with closing(sqlite3.connect(database_path, timeout=10)) as connection, connection:
             giveaway = connection.execute(
                 """
-                SELECT guild_id, channel_id, message_id, prize, winners_json
+                SELECT guild_id, channel_id, message_id, prize, winners_json,
+                       notification_channel_id, notify_role_id,
+                       custom_notification_message, notification_sent
                 FROM giveaways
                 WHERE giveaway_id = ? AND status = 'completed' AND announced_at IS NULL
                 """,
@@ -2712,7 +2892,11 @@ def register_giveaway_features(
         if giveaway is None:
             return
 
-        guild_id, channel_id, message_id, prize, winners_json = giveaway
+        guild_id, channel_id, message_id, prize, winners_json = giveaway[0:5]
+        notify_channel_id = giveaway[5]
+        notify_role_id = giveaway[6]
+        custom_msg = giveaway[7]
+        notification_sent = giveaway[8]
         channel = client.get_channel(channel_id)
         if channel is None:
             try:
@@ -2833,6 +3017,50 @@ def register_giveaway_features(
             )
         logger.info("Announced giveaway result id=%s guild=%s", giveaway_id, guild_id)
 
+        # 發送抽獎通知（避免重複發送）
+        if notification_sent == 0:
+            try:
+                notify_channel = None
+                if notify_channel_id:
+                    notify_channel = client.get_channel(notify_channel_id)
+                    if notify_channel is None:
+                        try:
+                            notify_channel = await client.fetch_channel(notify_channel_id)
+                        except discord.HTTPException:
+                            notify_channel = None
+                target_channel = notify_channel if isinstance(notify_channel, (discord.TextChannel, discord.Thread)) else channel
+                role_mention = f"<@&{notify_role_id}>" if notify_role_id else ""
+                content_parts = []
+                if custom_msg:
+                    content_parts.append(custom_msg)
+                if role_mention:
+                    content_parts.append(role_mention)
+                if not content_parts:
+                    winner_mention = "、".join(f"<@{uid}>" for uid in winner_ids) if winner_ids else "無參加者"
+                    content_parts.append(f"🎉 抽獎結束！恭喜 {winner_mention} 得獎！")
+                winner_mentions = "\n".join(f"🏆 <@{uid}>" for uid in winner_ids) if winner_ids else "無參加者"
+                notif_embed = discord.Embed(
+                    title="🎉 抽獎通知",
+                    description=f"🎁 獎項：{prize}\n{winner_mentions}",
+                    color=discord.Color.gold(),
+                )
+                notif_embed.set_footer(text=f"抽獎 ID：{giveaway_id}")
+                await target_channel.send(
+                    content="\n".join(content_parts),
+                    embed=notif_embed,
+                    allowed_mentions=discord.AllowedMentions.all(),
+                )
+            except Exception:
+                logger.exception("Could not send giveaway announcement notification")
+            finally:
+                with closing(
+                    sqlite3.connect(database_path, timeout=10)
+                ) as connection, connection:
+                    connection.execute(
+                        "UPDATE giveaways SET notification_sent = 1 WHERE giveaway_id = ?",
+                        (giveaway_id,),
+                    )
+
     async def giveaway_worker() -> None:
         while not client.is_closed():
             try:
@@ -2872,12 +3100,18 @@ def register_giveaway_features(
         prize="抽獎獎品",
         duration_minutes="抽獎時間（1 到 10080 分鐘）",
         winners="中獎人數（1 到 20 人）",
+        notification_channel="抽獎結束後發送通知的頻道（預設為建立抽獎的頻道）",
+        notify_role="抽獎結束時提及的身分組（選擇性）",
+        reaction_enabled="啟用表情符號參加抽獎（開啟後成員可透過表情符號參加/取消）",
     )
     async def giveaway_create(
         interaction: discord.Interaction,
         prize: str,
         duration_minutes: app_commands.Range[int, 1, 10080],
         winners: app_commands.Range[int, 1, 20],
+        notification_channel: discord.TextChannel | None = None,
+        notify_role: discord.Role | None = None,
+        reaction_enabled: bool = False,
     ) -> None:
         if (
             interaction.guild is None
@@ -2904,12 +3138,18 @@ def register_giveaway_features(
             with closing(
                 sqlite3.connect(database_path, timeout=10)
             ) as connection, connection:
+                notification_channel_id = (
+                    notification_channel.id if notification_channel else None
+                )
+                notify_role_id = notify_role.id if notify_role else None
                 connection.execute(
                     """
                     INSERT INTO giveaways (
                         giveaway_id, guild_id, channel_id, prize,
-                        winner_count, ends_at
-                    ) VALUES (?, ?, ?, ?, ?, ?)
+                        winner_count, ends_at, description,
+                        notification_channel_id, notify_role_id,
+                        reaction_enabled, started_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         giveaway_id,
@@ -2918,6 +3158,11 @@ def register_giveaway_features(
                         prize,
                         winners,
                         ends_at,
+                        "",
+                        notification_channel_id,
+                        notify_role_id,
+                        1 if reaction_enabled else 0,
+                        time.time(),
                     ),
                 )
         except sqlite3.Error:
@@ -2928,18 +3173,46 @@ def register_giveaway_features(
             )
             return
 
+        # 計算台灣時區的開獎時間
+        from datetime import timezone, timedelta
+        TAIWAN_TZ = timezone(timedelta(hours=8))
+        ends_at_tw = datetime.fromtimestamp(ends_at, tz=TAIWAN_TZ)
+        weekday_names = ["一", "二", "三", "四", "五", "六", "日"]
+        weekday_str = weekday_names[ends_at_tw.weekday()]
+        ends_at_formatted = ends_at_tw.strftime("%Y年%m月%d日（週%s）%H:%M") % weekday_str
+
+        # 剩餘時間格式化
+        now_ts = time.time()
+        remaining = max(0, int(ends_at - now_ts))
+        remaining_hours = remaining // 3600
+        remaining_minutes = (remaining % 3600) // 60
+        countdown_text = f"⏳ 剩餘 {remaining_hours} 小時 {remaining_minutes} 分鐘"
+
         embed = discord.Embed(
-            title="🎉 抽獎活動",
-            description=(
-                f"獎品：**{discord.utils.escape_markdown(prize)}**\n"
-                f"中獎人數：**{winners}**\n"
-                f"截止時間：<t:{int(ends_at)}:R>\n\n"
-                "按下下方按鈕參加。抽獎會在截止後自動進行。"
-            ),
+            title="🎉 抽獎",
             color=discord.Color.gold(),
         )
+        # 📝 活動說明區塊
+        embed.add_field(
+            name="📝 活動說明",
+            value=f"按下下方按鈕參加抽獎。抽獎會在截止後自動進行。",
+            inline=False,
+        )
+        # 📋 相關資訊區塊
+        embed.add_field(
+            name="📋 相關資訊",
+            value=(
+                f"👤 發起者：{interaction.user.mention}\n"
+                f"🎁 獎項：**{discord.utils.escape_markdown(prize)}**\n"
+                f"🏆 獲獎者數量：**{winners}**\n"
+                f"👥 參與人數：**0**\n"
+                f"🕒 開獎時間：{ends_at_formatted}\n"
+                f"{countdown_text}"
+            ),
+            inline=False,
+        )
         embed.set_footer(text=f"抽獎 ID：{giveaway_id}")
-        view = GiveawayView(giveaway_id)
+        view = GiveawayView(giveaway_id, 0)
         try:
             message = await interaction.channel.send(embed=embed, view=view)
         except discord.HTTPException as error:

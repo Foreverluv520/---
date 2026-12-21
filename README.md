@@ -49,7 +49,7 @@ initializes modules, registers commands and events. All data is persisted with S
 | 歡迎／離開 / Welcome | `/welcome set`、`/welcome remove`、`/welcome set_color`、`/welcome set_image` | 成員加入／離開通知設定 |
 | 工單 / Ticket | `/ticket setup`、`/ticket panel` | 私密工單及支援人員管理 |
 | 邀請 / Invites | `/invites check`、`/invites bonus`、`/invites fake`、`/invites left`、`/invites regular`、`/invites leaderboard` | 邀請統計及排行榜 |
-| 抽獎 / Giveaway | `/giveaway create`、`/giveaway list`、`/giveaway reroll` | 按鈕參加抽獎、列出、重新抽獎 |
+| 抽獎 / Giveaway | `/giveaway create`、`/giveaway list`、`/giveaway reroll`、`/giveaway end` | 按鈕參加抽獎、列出、重新抽獎、提前結束 |
 | 自助身分組 / Role Button | `/rolebutton create`、`/rolebutton remove` | 自行領取／移除身分組按鈕面板 |
 
 ---
@@ -153,10 +153,12 @@ Only `DISCORD_TOKEN` is required. Other behaviors are controlled by code default
 在 Discord Developer Portal → Bot → Privileged Gateway Intents 中啟用：
 
 - **Server Members Intent** (`members`)：用於成員加入／離開通知。
+- **Message Content Intent** (`message_content`)：用於訊息編輯與刪除日誌（讀取訊息內容）。
 
 In Discord Developer Portal → Bot → Privileged Gateway Intents, enable:
 
 - **Server Members Intent** (`members`): used for welcome/leave notifications.
+- **Message Content Intent** (`message_content`): used for message edit/delete logs (read message content).
 
 ### 建議授予的 Bot 權限 / Suggested Bot Permissions
 
@@ -207,7 +209,7 @@ All databases are SQLite, stored under `data/bot/`. Missing tables and columns a
 
 | 資料庫檔 / DB file | 資料表 / Tables | 用途 / Purpose |
 |---|---|---|
-| `features.sqlite3` | `giveaways`, `giveaway_entries`, `giveaway_winner_history`, `role_panels` | 抽獎、參與者、得主歷史、自助身分組面板 |
+| `features.sqlite3` | `giveaways`, `giveaway_entries`, `giveaway_winner_history`, `role_panels` | 抽獎、參與者、得主歷史、自助身分組面板（含開獎時間、通知設定、表情參加） |
 | `rpg.sqlite3` | `rpg_players`, `rpg_player_gear`, `rpg_activities`, ... | RPG 角色、裝備、活動、對戰 |
 | `antinuke.sqlite3` | `antinuke_settings` | 反核爆設定 |
 | `community.sqlite3` | `ticket_settings`, `ticket_panels`, `tickets`, `invite_stats`, ... | 工單、邀請統計 |
@@ -334,14 +336,21 @@ Users can open private tickets; closing or deleting a ticket sends a log to the 
 ### 抽獎 / Giveaway
 
 ```
-/giveaway create 獎品 結束時間  # 建立按鈕參加的抽獎
+/giveaway create 獎品 分鐘數 中獎人數 [通知頻道] [提及身分組] [啟用表情參加]  # 建立按鈕參加的抽獎
 /giveaway list                # 列出已完成並公布的抽獎
 /giveaway reroll 抽獎 ID       # 重新抽獎（排除目前與歷史得主）
+/giveaway end 抽獎 ID          # 提前結束抽獎並自動開獎
 ```
 
-參加後按鈕會變成紅色「✓ 已參加」；重抽會排除歷史得主，並將新得主送至 Webhook 日誌。
+抽獎訊息包含四個按鈕：
+- 🎉 參與人數 (N)：參加或取消參加，顯示目前人數
+- ℹ️ 查看參與者：查看完整參加名單（分頁）
+- 🔄 重抽：重新抽選中獎者（僅限管理員）
+- 🟥 結束抽獎：提前結束抽獎活動（僅限管理員）
 
-After joining, the button turns red "✓ Joined". Reroll excludes historical winners and sends the new winner to the webhook log.
+參加後按鈕會變成紅色「✓ 已參加」；再次點擊可取消參加。重抽會排除歷史得主，並將新得主送至 Webhook 日誌。支援指定開獎時間（台灣時區 UTC+8）、自動倒數、抽獎通知及表情符號參加。
+
+After joining, the button turns red "✓ Joined". Click again to cancel participation. Reroll excludes historical winners and sends the new winner to the webhook log. Supports scheduled draw time (UTC+8), automatic countdown, giveaway notifications, and emoji reaction participation.
 
 ### 自助身分組 / Role Button
 
@@ -472,17 +481,31 @@ Execution logs are stored at `logs/bot.log`. Check this file first when troubles
 ### 最新 / Latest
 
 - 整合所有新功能模組至 `bot.py`，避免重複註冊指令與事件監聽器。
-- 補齊資料庫 Migration：新增 `giveaway_winner_history`、`user_version` 版本追蹤，以及 `idx_giveaways_due`、`idx_giveaways_unannounced` 等索引。
+- 補齊資料庫 Migration：新增 `giveaway_winner_history`、`user_version` 版本追蹤，以及 `started_at`、`notification_channel_id`、`notify_role_id`、`reaction_enabled` 等欄位。
 - 定義 `_add_column_if_missing`，安全地為既有資料庫補齊缺欄位，不會清空資料。
 - 初始化 `say.sqlite3`（`say_webhook_usage`），使資料庫結構與程式碼一致。
 - 移除重複的 `on_message_delete` 與未使用的死碼，統一錯誤處理。
+- 升級抽獎 Embed：新增活動說明與相關資訊區塊、完整開獎時間（年月日、星期、時間）、自動倒數時間。
+- 升級抽獎按鈕：加入 Emoji 與即時參與人數（🎉 參與人數 (N)、ℹ️ 查看參與者、🔄 重抽、🟥 結束抽獎）。
+- 抽獎支援參加／取消參加切換，即時更新人數與 Embed。
+- 抽獎新增通知頻道、提及身分組、表情符號參加等參數。
+- 訊息編輯／刪除日誌顯示實際內容，刪除者未知時顯示「無法確認刪除者」。
+- 指令執行日誌記錄使用者、指令、參數、輸出、結果、錯誤原因、時間、頻道；敏感資訊自動遮蔽。
+- RPG PvP 與地城冷卻時間獨立設定並持久化。
 - 重寫 `README.md`，以繁體中文／英文雙語說明全部功能與部署。
 
 - Integrated all feature modules into `bot.py`, avoiding duplicate command and event-listener registration.
-- Completed database Migration: added `giveaway_winner_history`, `user_version` tracking, and indexes such as `idx_giveaways_due`, `idx_giveaways_unannounced`.
+- Completed database Migration: added `giveaway_winner_history`, `user_version` tracking, and columns such as `started_at`, `notification_channel_id`, `notify_role_id`, `reaction_enabled`.
 - Defined `_add_column_if_missing` to safely add missing columns to existing databases without clearing data.
 - Initialized `say.sqlite3` (`say_webhook_usage`) so the database schema matches the code.
 - Removed duplicate `on_message_delete` and dead code; unified error handling.
+- Upgraded giveaway Embed: added activity description and related info sections, full draw date/time (year/month/day/weekday/time), automatic countdown.
+- Upgraded giveaway buttons: added emojis and real-time participant count (🎉 Participant Count (N), ℹ️ View Participants, 🔄 Reroll, 🟥 End Giveaway).
+- Giveaway supports join/leave toggle with real-time count and Embed update.
+- Giveaway added notification channel, mention role, and emoji reaction participation parameters.
+- Message edit/delete logs show actual content; unknown deleter shows "無法確認刪除者".
+- Command execution log records user, command, parameters, output, result, error reason, time, channel; sensitive info auto-redacted.
+- RPG PvP and dungeon cooldowns independently configured and persisted.
 - Rewrote `README.md` with full Traditional Chinese / English documentation.
 
 ---
