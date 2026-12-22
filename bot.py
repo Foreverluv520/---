@@ -2233,11 +2233,11 @@ def register_giveaway_features(
     ) -> None:
         guild_id = interaction.guild_id
         if guild_id is None:
-            await interaction.response.send_message("此指令只能在伺服器中使用。", ephemeral=True)
+            await interaction.followup.send("此指令只能在伺服器中使用。", ephemeral=True)
             return
         target_channel = channel or interaction.channel
         if not isinstance(target_channel, discord.TextChannel):
-            await interaction.response.send_message("無效的頻道。", ephemeral=True)
+            await interaction.followup.send("無效的頻道。", ephemeral=True)
             return
         ends_at = time.time() + duration_minutes * 60
         giveaway_id = f"gw_{int(time.time())}_{interaction.user.id}"
@@ -2259,7 +2259,7 @@ def register_giveaway_features(
             message = await target_channel.send(embed=embed, view=GiveawayView(giveaway_id, manager))
         except discord.HTTPException:
             logger.exception("Could not send giveaway message")
-            await interaction.response.send_message("無法發布抽獎訊息。", ephemeral=True)
+            await interaction.followup.send("無法發布抽獎訊息。", ephemeral=True)
             return
         try:
             with closing(sqlite3_connect(database_path)) as connection, connection:
@@ -2272,7 +2272,7 @@ def register_giveaway_features(
                 )
         except sqlite3.Error:
             logger.exception("Could not save giveaway")
-        await interaction.response.send_message("抽獎已建立。", ephemeral=True)
+        await interaction.followup.send("抽獎已建立。", ephemeral=True)
 
     async def _giveaway_list(interaction: discord.Interaction) -> None:
         guild_id = interaction.guild_id
@@ -2312,29 +2312,34 @@ def register_giveaway_features(
         winners = discord.ui.TextInput(label="中獎人數（1-20）", default="1", max_length=3)
 
         async def on_submit(self, interaction: discord.Interaction) -> None:
+            await interaction.response.defer(ephemeral=True)
             try:
                 duration = max(1, min(10080, int(self.duration_minutes.value.strip())))
             except ValueError:
-                await interaction.response.send_message("時間必須是數字。", ephemeral=True)
+                await interaction.followup.send("時間必須是數字。", ephemeral=True)
                 return
             try:
                 winners_count = max(1, min(20, int(self.winners.value.strip())))
             except ValueError:
-                await interaction.response.send_message("中獎人數必須是數字。", ephemeral=True)
+                await interaction.followup.send("中獎人數必須是數字。", ephemeral=True)
                 return
             host = self.host_input.value.strip() if self.host_input.value.strip() else None
             title = self.title_input.value.strip() if self.title_input.value.strip() else None
             description = self.description_input.value.strip() if self.description_input.value.strip() else None
-            await _giveaway_create(
-                interaction,
-                self.prize.value.strip(),
-                duration,
-                winners_count,
-                None,
-                host=host,
-                title=title,
-                description=description,
-            )
+            try:
+                await _giveaway_create(
+                    interaction,
+                    self.prize.value.strip(),
+                    duration,
+                    winners_count,
+                    None,
+                    host=host,
+                    title=title,
+                    description=description,
+                )
+            except Exception:
+                logger.exception("Giveaway create failed")
+                await interaction.followup.send("建立抽獎時發生錯誤，請稍後再試。", ephemeral=True)
 
     class GiveawayRerollModal(discord.ui.Modal, title="重新抽獎"):
         giveaway_id = discord.ui.TextInput(label="抽獎 ID（見 /giveaway 列表）", max_length=100)
@@ -2679,6 +2684,78 @@ def register_role_panel(
             except discord.HTTPException:
                 await interaction.response.send_message("無法移除身分組，請確認 Bot 權限。", ephemeral=True)
 
+    class RoleCreateModal(discord.ui.Modal, title="建立身分組按鈕面板"):
+        title_input = discord.ui.TextInput(label="面板標題", placeholder="例如：自助領取身分組", max_length=100, required=False, default="自助身分組")
+        description_input = discord.ui.TextInput(label="面板描述", placeholder="例如：點擊按鈕領取或移除身分組", style=discord.TextStyle.paragraph, max_length=500, required=False)
+        role_input = discord.ui.TextInput(label="身分組（名稱或 ID）", placeholder="例如：成員 或 123456789", max_length=100)
+        emoji_input = discord.ui.TextInput(label="表情符號（預設 🎭）", max_length=10, required=False, default="🎭")
+        channel_input = discord.ui.TextInput(label="目標頻道（名稱或 ID，預設當前頻道）", max_length=100, required=False)
+
+        async def on_submit(self, interaction: discord.Interaction) -> None:
+            guild_id = interaction.guild_id
+            if guild_id is None:
+                await interaction.response.send_message("此指令只能在伺服器中使用。", ephemeral=True)
+                return
+
+            # 解析身分組
+            role_str = self.role_input.value.strip()
+            role = None
+            try:
+                role = interaction.guild.get_role(int(role_str))
+            except ValueError:
+                role = None
+            if role is None:
+                role = discord.utils.get(interaction.guild.roles, name=role_str)
+            if role is None:
+                await interaction.response.send_message(f"找不到身分組：{role_str}", ephemeral=True)
+                return
+            if not is_self_assignable_role(role):
+                await interaction.response.send_message("該身分組不允許自助領取（含有管理權限或高於 Bot 身分組）。", ephemeral=True)
+                return
+
+            # 解析頻道
+            channel_str = self.channel_input.value.strip()
+            target_channel = interaction.channel
+            if channel_str:
+                try:
+                    target_channel = interaction.guild.get_channel(int(channel_str))
+                except ValueError:
+                    target_channel = None
+                if target_channel is None:
+                    target_channel = discord.utils.get(interaction.guild.text_channels, name=channel_str)
+                if not isinstance(target_channel, discord.TextChannel):
+                    await interaction.response.send_message(f"找不到頻道：{channel_str}", ephemeral=True)
+                    return
+
+            emoji = self.emoji_input.value.strip() or "🎭"
+            title = self.title_input.value.strip() or None
+            description = self.description_input.value.strip() or None
+
+            embed = make_role_embed(t, guild_id=guild_id, user_id=interaction.user.id, role_name=role.name, emoji=emoji)
+            if title:
+                embed.title = title
+            if description:
+                embed.description = description
+
+            try:
+                message = await target_channel.send(embed=embed, view=RoleButtonView(role.id, interaction.user.id))
+            except discord.HTTPException:
+                logger.exception("Could not send role panel")
+                await interaction.response.send_message("無法發布身分組面板。", ephemeral=True)
+                return
+            try:
+                with closing(sqlite3_connect(database_path)) as connection, connection:
+                    connection.execute(
+                        "INSERT OR REPLACE INTO role_panels (message_id, guild_id, channel_id, role_id, emoji) VALUES (?, ?, ?, ?, ?)",
+                        (message.id, guild_id, target_channel.id, role.id, emoji),
+                    )
+            except sqlite3.Error:
+                logger.exception("Could not save role panel")
+            view = RoleButtonView(role.id, interaction.user.id)
+            registered_role_views[message.id] = view
+            client.add_view(view, message_id=message.id)
+            await interaction.response.send_message("身分組按鈕面板已建立。", ephemeral=True)
+
     role_group = app_commands.Group(
         name="rolebutton",
         description="建立可自助領取的身分組按鈕面板",
@@ -2687,43 +2764,8 @@ def register_role_panel(
 
     @role_group.command(name="create", description="Create role button panel")
     @app_commands.checks.has_permissions(manage_guild=True)
-    @app_commands.describe(role="要領取的身分組", emoji="表情符號", channel="面板頻道")
-    async def role_create(
-        interaction: discord.Interaction,
-        role: discord.Role,
-        emoji: str = "🎭",
-        channel: discord.TextChannel | None = None,
-    ) -> None:
-        guild_id = interaction.guild_id
-        if guild_id is None:
-            await interaction.response.send_message("此指令只能在伺服器中使用。", ephemeral=True)
-            return
-        if not is_self_assignable_role(role):
-            await interaction.response.send_message("該身分組不允許自助領取（含有管理權限或高於 Bot 身分組）。", ephemeral=True)
-            return
-        target_channel = channel or interaction.channel
-        if not isinstance(target_channel, discord.TextChannel):
-            await interaction.response.send_message("無效的頻道。", ephemeral=True)
-            return
-        embed = make_role_embed(t, guild_id=guild_id, user_id=interaction.user.id, role_name=role.name, emoji=emoji)
-        try:
-            message = await target_channel.send(embed=embed, view=RoleButtonView(role.id, interaction.user.id))
-        except discord.HTTPException:
-            logger.exception("Could not send role panel")
-            await interaction.response.send_message("無法發布身分組面板。", ephemeral=True)
-            return
-        try:
-            with closing(sqlite3_connect(database_path)) as connection, connection:
-                connection.execute(
-                    "INSERT OR REPLACE INTO role_panels (message_id, guild_id, channel_id, role_id, emoji) VALUES (?, ?, ?, ?, ?)",
-                    (message.id, guild_id, target_channel.id, role.id, emoji),
-                )
-        except sqlite3.Error:
-            logger.exception("Could not save role panel")
-        view = RoleButtonView(role.id, interaction.user.id)
-        registered_role_views[message.id] = view
-        client.add_view(view, message_id=message.id)
-        await interaction.response.send_message("身分組按鈕面板已建立。", ephemeral=True)
+    async def role_create(interaction: discord.Interaction) -> None:
+        await interaction.response.send_modal(RoleCreateModal())
 
     @role_group.command(name="remove", description="移除身分組按鈕面板")
     @app_commands.checks.has_permissions(manage_guild=True)
