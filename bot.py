@@ -890,10 +890,11 @@ def register_community_features(
             except discord.HTTPException:
                 await interaction.response.send_message("無法刪除工單頻道。", ephemeral=True)
 
-    @client.tree.command(name="ticket", description="Set up and create private support tickets")
-    @app_commands.guild_only()
-    async def ticket_group(interaction: discord.Interaction):
-        await interaction.response.send_message("請使用子指令：/ticket setup 或 /ticket panel", ephemeral=True)
+    ticket_group = app_commands.Group(
+        name="ticket",
+        description="Set up and create private support tickets",
+        guild_only=True,
+    )
 
     @ticket_group.command(name="setup", description="Set support role and ticket category")
     @app_commands.checks.has_permissions(manage_guild=True)
@@ -954,6 +955,7 @@ def register_community_features(
             await open_ticket(interaction)
 
     client.add_view(TicketOpenButtonView())
+    client.tree.add_command(ticket_group)
 
     # Invite tracking
     invite_cache: dict[int, list[tuple[str, int, int | None]]] = {}
@@ -1030,10 +1032,11 @@ def register_community_features(
             except sqlite3.Error:
                 logger.exception("Could not record invite attribution")
 
-    @client.tree.command(name="invites", description="View invite statistics")
-    @app_commands.guild_only()
-    async def invites_group(interaction: discord.Interaction):
-        await interaction.response.send_message("請使用子指令：/invites check / leaderboard", ephemeral=True)
+    invites_group = app_commands.Group(
+        name="invites",
+        description="View invite statistics",
+        guild_only=True,
+    )
 
     @invites_group.command(name="check", description="View member invite statistics")
     @app_commands.describe(member="Member to query (default: yourself)")
@@ -1098,6 +1101,7 @@ def register_community_features(
         )
         await interaction.response.send_message(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
+    client.tree.add_command(invites_group)
 
 # ===========================================================================
 # giveaway_system — GiveawayManager
@@ -1379,10 +1383,11 @@ def register_giveaway_features(
     manager = GiveawayManager(client, database_path, t, send_log=send_log)
     client.loop.create_task(manager.start_worker())
 
-    @client.tree.command(name="giveaway", description="Create and manage automatic giveaways")
-    @app_commands.guild_only()
-    async def giveaway_group(interaction: discord.Interaction):
-        await interaction.response.send_message("請使用子指令：/giveaway create / list / reroll", ephemeral=True)
+    giveaway_group = app_commands.Group(
+        name="giveaway",
+        description="Create and manage automatic giveaways",
+        guild_only=True,
+    )
 
     @giveaway_group.command(name="create", description="Create a button-based automatic giveaway")
     @app_commands.checks.has_permissions(manage_guild=True)
@@ -1473,6 +1478,8 @@ def register_giveaway_features(
             await interaction.followup.send(t.t(key, guild_id=guild_id), ephemeral=True)
         else:
             await interaction.followup.send(t.t(key, guild_id=guild_id), ephemeral=True)
+
+    client.tree.add_command(giveaway_group)
 
 
 # ===========================================================================
@@ -1577,10 +1584,11 @@ def register_rpg_features(
 ) -> None:
     initialize_rpg_database(database_path)
 
-    @client.tree.command(name="rpg", description="RPG 冒險系統")
-    @app_commands.guild_only()
-    async def rpg_group(interaction: discord.Interaction):
-        await interaction.response.send_message("請使用子指令：/rpg create / adventure / profile", ephemeral=True)
+    rpg_group = app_commands.Group(
+        name="rpg",
+        description="RPG 冒險系統",
+        guild_only=True,
+    )
 
     @rpg_group.command(name="create", description="建立 RPG 角色")
     @app_commands.describe(name="角色名稱（2 到 24 個字元）", class_id="職業（warrior/mage/archer/...）")
@@ -1645,6 +1653,8 @@ def register_rpg_features(
         await interaction.response.send_message(
             f"🗡️ 野外冒險獲得 {gained_xp} EXP 與 {gained_gold} 金幣！（等級 {new_level}）", ephemeral=True
         )
+
+    client.tree.add_command(rpg_group)
 
 
 # ===========================================================================
@@ -1744,10 +1754,11 @@ def register_role_panel(
             except discord.HTTPException:
                 await interaction.response.send_message("無法移除身分組，請確認 Bot 權限。", ephemeral=True)
 
-    @client.tree.command(name="rolebutton", description="建立可自助領取的身分組按鈕面板")
-    @app_commands.guild_only()
-    async def role_group(interaction: discord.Interaction):
-        await interaction.response.send_message("請使用子指令：/rolebutton create / remove", ephemeral=True)
+    role_group = app_commands.Group(
+        name="rolebutton",
+        description="建立可自助領取的身分組按鈕面板",
+        guild_only=True,
+    )
 
     @role_group.command(name="create", description="Create role button panel")
     @app_commands.checks.has_permissions(manage_guild=True)
@@ -1823,6 +1834,8 @@ def register_role_panel(
         registered_role_views.pop(mid, None)
         client.remove_view(registered_role_views.pop(mid, None), message_id=mid) if mid in registered_role_views else None
         await interaction.response.send_message("已移除身分組按鈕。", ephemeral=True)
+
+    client.tree.add_command(role_group)
 
 
 # ===========================================================================
@@ -1959,10 +1972,11 @@ class WelcomeLeaveManager:
             logger.exception("Welcome/leave message failed")
 
     def register_commands(self, tree: app_commands.CommandTree) -> None:
-        @tree.command(name="welcome", description="設定歡迎與退出訊息")
-        @app_commands.guild_only()
-        async def welcome_group(interaction: discord.Interaction):
-            await interaction.response.send_message("請使用子指令：/welcome channel / message / toggle / preview", ephemeral=True)
+        welcome_group = app_commands.Group(
+            name="welcome",
+            description="設定歡迎與退出訊息",
+            guild_only=True,
+        )
 
         @welcome_group.command(name="channel", description="設定歡迎/退出頻道")
         @app_commands.checks.has_permissions(manage_guild=True)
@@ -2033,6 +2047,8 @@ class WelcomeLeaveManager:
             )
             await interaction.channel.send(embed=embed)
             await interaction.channel.send(embed=embed2)
+
+        tree.add_command(welcome_group)
 
 
 # ===========================================================================
