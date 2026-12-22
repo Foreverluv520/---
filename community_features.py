@@ -945,6 +945,7 @@ def register_community_features(
         async def confirm_button(
             self, interaction: discord.Interaction, button: discord.ui.Button
         ) -> None:
+            await interaction.response.defer()
             button.disabled = True
             for item in self.children:
                 if isinstance(item, discord.ui.Button):
@@ -990,6 +991,7 @@ def register_community_features(
         async def confirm_button(
             self, interaction: discord.Interaction, button: discord.ui.Button
         ) -> None:
+            await interaction.response.defer()
             button.disabled = True
             for item in self.children:
                 if isinstance(item, discord.ui.Button):

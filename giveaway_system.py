@@ -118,6 +118,7 @@ def initialize_giveaway_database(database_path: Path) -> None:
             )
             """
         )
+        _add_column_if_missing(connection, "giveaway_entries", "joined_at", "REAL DEFAULT 0")
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS giveaway_winner_history (
@@ -973,7 +974,7 @@ class GiveawayManager:
             except Exception:
                 logger.exception("抽獎 worker 發生錯誤")
 
-            await asyncio.sleep(15)
+            await asyncio.sleep(1)
 
     async def stop_worker(self) -> None:
         """停止抽獎 worker。"""
