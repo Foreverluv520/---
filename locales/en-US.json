@@ -232,9 +232,9 @@
       "no_participants": "This giveaway had no participants.",
       "winners_label": "Winners:",
       "log_title": "Giveaway Ended",
-      "log_description": "Giveaway ID: `{id}`\nParticipants: {count}\nWinners: {count}",
+      "log_description": "Giveaway ID: `{id}`\nParticipants: {count}\nWinners: {count2}",
       "end_title": "Giveaway Ended Early",
-      "end_description": "Giveaway ID: `{id}`\nOperator: {user}\nParticipants: {count}\nWinners: {count}"
+      "end_description": "Giveaway ID: `{id}`\nOperator: {user}\nParticipants: {count}\nWinners: {count2}"
     },
     "notification": {
       "title": "🎉 New Giveaway",

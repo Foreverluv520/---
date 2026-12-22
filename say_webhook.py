@@ -226,4 +226,5 @@ def register_say_command(tree: app_commands.CommandTree, t, database_path: Path)
             t=t,
             guild_id=guild_id,
             user_id=user_id,
+            database_path=database_path,
         )

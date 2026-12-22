@@ -966,6 +966,7 @@ def register_community_features(
         async def cancel_button(
             self, interaction: discord.Interaction, button: discord.ui.Button
         ) -> None:
+            await interaction.response.defer()
             for item in self.children:
                 if isinstance(item, discord.ui.Button):
                     item.disabled = True
@@ -973,7 +974,6 @@ def register_community_features(
                 content="已取消關閉工單，工單未變更。",
                 view=self,
             )
-            await interaction.response.defer()
 
     class TicketDeleteConfirmView(discord.ui.View):
         """工單刪除確認視圖 - 需要二次確認。"""
@@ -1012,6 +1012,7 @@ def register_community_features(
         async def cancel_button(
             self, interaction: discord.Interaction, button: discord.ui.Button
         ) -> None:
+            await interaction.response.defer()
             for item in self.children:
                 if isinstance(item, discord.ui.Button):
                     item.disabled = True
@@ -1019,7 +1020,6 @@ def register_community_features(
                 content="已取消刪除工單，工單未變更。",
                 view=self,
             )
-            await interaction.response.defer()
 
     ticket_group = app_commands.Group(
         name="ticket",

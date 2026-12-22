@@ -232,9 +232,9 @@
       "no_participants": "本次抽獎沒有參加者。",
       "winners_label": "得主：",
       "log_title": "抽獎已結束",
-      "log_description": "抽獎 ID：`{id}`\n參加人數：{count}\n中獎人數：{count}",
+      "log_description": "抽獎 ID：`{id}`\n參加人數：{count}\n中獎人數：{count2}",
       "end_title": "抽賽提前結束",
-      "end_description": "抽獎 ID：`{id}`\n操作者：{user}\n參加人數：{count}\n中獎人數：{count}"
+      "end_description": "抽獎 ID：`{id}`\n操作者：{user}\n參加人數：{count}\n中獎人數：{count2}"
     },
     "notification": {
       "title": "🎉 新抽獎活動",

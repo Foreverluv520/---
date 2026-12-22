@@ -2081,10 +2081,10 @@ def register_giveaway_features(
                             try:
                                 connection.execute(
                                     """
-                                    INSERT INTO giveaway_entries (giveaway_id, user_id)
-                                    VALUES (?, ?)
+                                    INSERT INTO giveaway_entries (giveaway_id, user_id, joined_at)
+                                    VALUES (?, ?, ?)
                                     """,
-                                    (giveaway_id, interaction.user.id),
+                                    (giveaway_id, interaction.user.id, time.time()),
                                 )
                                 connection.execute(
                                     """
@@ -3129,7 +3129,7 @@ def register_giveaway_features(
                 try:
                     current_winners = [
                         int(user_id)
-                        for user_id in json.loads(giveaway[3] or "[]")
+                        for user_id in json.loads(giveaway[4] or "[]")
                     ]
                 except (json.JSONDecodeError, TypeError, ValueError):
                     logger.exception(
@@ -3156,10 +3156,10 @@ def register_giveaway_features(
                 )
                 connection.executemany(
                     """
-                    INSERT INTO giveaway_winner_history (giveaway_id, user_id)
-                    VALUES (?, ?)
+                    INSERT INTO giveaway_winner_history (giveaway_id, user_id, won_at, reroll_count)
+                    VALUES (?, ?, ?, 0)
                     """,
-                    [(giveaway_id, user_id) for user_id in winners],
+                    [(giveaway_id, user_id, time.time()) for user_id in winners],
                 )
                 connection.commit()
         except sqlite3.Error:

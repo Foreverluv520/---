@@ -130,6 +130,8 @@ def initialize_giveaway_database(database_path: Path) -> None:
             )
             """
         )
+        _add_column_if_missing(connection, "giveaway_winner_history", "won_at", "REAL DEFAULT 0")
+        _add_column_if_missing(connection, "giveaway_winner_history", "reroll_count", "INTEGER DEFAULT 0")
         connection.execute(
             """
             CREATE INDEX IF NOT EXISTS idx_giveaways_guild_status
@@ -1013,6 +1015,7 @@ class GiveawayView(discord.ui.View):
         guild_id = interaction.guild_id
         user_id = interaction.user.id
 
+        await interaction.response.defer()
         success, key = await self.manager.join_giveaway(self.giveaway_id, user_id)
 
         if success:
@@ -1042,7 +1045,7 @@ class GiveawayView(discord.ui.View):
             except (discord.HTTPException, IndexError):
                 pass
 
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 self.manager.t.t("giveaway.join.success", guild_id=guild_id),
                 ephemeral=True,
             )
@@ -1113,9 +1116,10 @@ class GiveawayView(discord.ui.View):
             )
             return
 
+        await interaction.response.defer()
         success, key = await self.manager.end_giveaway_early(self.giveaway_id, interaction)
         if success:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 self.manager.t.t(key, guild_id=guild_id),
                 ephemeral=True,
             )

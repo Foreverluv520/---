@@ -205,18 +205,18 @@ class MessageLogsManager:
         # 編輯者顯示：能確認時顯示提及，否則顯示「未知」
         if editor is not None:
             editor_display = editor.mention
-            editor_label = self.t("message_logs.editor", guild_id=guild_id).format(user=editor_display)
+            editor_label = self.t.t("message_logs.editor", guild_id=guild_id).format(user=editor_display)
         else:
-            editor_label = self.t("message_logs.editor_unknown", guild_id=guild_id)
+            editor_label = self.t.t("message_logs.editor_unknown", guild_id=guild_id)
 
         author_display = author.mention if hasattr(author, "mention") else str(author)
-        author_label = self.t("message_logs.author", guild_id=guild_id).format(user=author_display)
+        author_label = self.t.t("message_logs.author", guild_id=guild_id).format(user=author_display)
 
         channel_name = getattr(channel, "name", "未知頻道")
-        channel_label = self.t("message_logs.channel", guild_id=guild_id).format(channel=f"#{channel_name}")
+        channel_label = self.t.t("message_logs.channel", guild_id=guild_id).format(channel=f"#{channel_name}")
 
         time_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        time_label = self.t("message_logs.time", guild_id=guild_id).format(time=time_str)
+        time_label = self.t.t("message_logs.time", guild_id=guild_id).format(time=time_str)
 
         # 原始內容與修改內容（若過長則截斷並加註）
         original_display = original if original else "(空白)"
@@ -226,8 +226,8 @@ class MessageLogsManager:
         if len(modified) >= MAX_CONTENT_LENGTH:
             modified_display = modified[:MAX_CONTENT_LENGTH] + "..."
 
-        original_label = self.t("message_logs.original", guild_id=guild_id).format(content=original_display)
-        modified_label = self.t("message_logs.modified", guild_id=guild_id).format(content=modified_display)
+        original_label = self.t.t("message_logs.original", guild_id=guild_id).format(content=original_display)
+        modified_label = self.t.t("message_logs.modified", guild_id=guild_id).format(content=modified_display)
 
         embed = make_message_edit_embed(
             self.t,
@@ -262,24 +262,24 @@ class MessageLogsManager:
         # 刪除者顯示：能確認時顯示提及，否則顯示「未知」
         if deleter is not None:
             deleter_display = deleter.mention
-            deleter_label = self.t("message_logs.deleter", guild_id=guild_id).format(user=deleter_display)
+            deleter_label = self.t.t("message_logs.deleter", guild_id=guild_id).format(user=deleter_display)
         else:
-            deleter_label = self.t("message_logs.deleter_unknown", guild_id=guild_id)
+            deleter_label = self.t.t("message_logs.deleter_unknown", guild_id=guild_id)
 
         author_display = author.mention if hasattr(author, "mention") else str(author)
-        author_label = self.t("message_logs.author", guild_id=guild_id).format(user=author_display)
+        author_label = self.t.t("message_logs.author", guild_id=guild_id).format(user=author_display)
 
         channel_name = getattr(channel, "name", "未知頻道")
-        channel_label = self.t("message_logs.channel", guild_id=guild_id).format(channel=f"#{channel_name}")
+        channel_label = self.t.t("message_logs.channel", guild_id=guild_id).format(channel=f"#{channel_name}")
 
         time_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        time_label = self.t("message_logs.time", guild_id=guild_id).format(time=time_str)
+        time_label = self.t.t("message_logs.time", guild_id=guild_id).format(time=time_str)
 
         original_display = original if original else "(空白)"
         if len(original) >= MAX_CONTENT_LENGTH:
             original_display = original[:MAX_CONTENT_LENGTH] + "..."
 
-        original_label = self.t("message_logs.original", guild_id=guild_id).format(content=original_display)
+        original_label = self.t.t("message_logs.original", guild_id=guild_id).format(content=original_display)
 
         embed = make_message_delete_embed(
             self.t,
