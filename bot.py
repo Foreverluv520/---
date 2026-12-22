@@ -46,6 +46,10 @@ load_dotenv(PROJECT_DIR / ".env")
 BOT_TOKEN = os.getenv("DISCORD_TOKEN", "")
 DATABASE_PATH = DATA_DIR / "bot.db"
 
+# Bot 啟動時需執行的非同步任務（由 create_bot 的 setup_hook 統一呼叫）
+# 用於重新註冊持久化的 discord.ui.View，讓 Bot 重啟後舊訊息上的按鈕仍可正常使用。
+_STARTUP_TASKS: list = []
+
 WEBHOOK_URL_PATTERN = re.compile(r"^/api/webhooks/\d+/[^/]+/?$")
 TOKEN_PLACEHOLDER = "[redacted]"
 BOT_NAME = "bot"
@@ -1455,6 +1459,16 @@ def initialize_community_database(database_path: Path) -> None:
             )
             """
         )
+        # 安全 migration：為舊資料庫補齊 tickets.message_id（用於重啟後重新註冊關閉/刪除按鈕）
+        try:
+            existing = {
+                row[1] for row in connection.execute("PRAGMA table_info(tickets)").fetchall()
+            }
+            if "message_id" not in existing:
+                connection.execute("ALTER TABLE tickets ADD COLUMN message_id INTEGER")
+                logger.info("已新增缺失欄位 tickets.message_id")
+        except sqlite3.Error:
+            logger.exception("無法檢查/新增 tickets.message_id")
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS invite_baselines (
@@ -1574,7 +1588,23 @@ def register_community_features(
         except sqlite3.Error:
             logger.exception("Could not insert ticket record")
         await interaction.response.send_message(f"工單已建立：{channel.mention}", ephemeral=True)
-        await channel.send(f"{interaction.user.mention} 工單已開啟，支援人員將會協助你。", view=TicketCloseDeleteView(interaction.user.id))
+        try:
+            msg = await channel.send(
+                f"{interaction.user.mention} 工單已開啟，支援人員將會協助你。",
+                view=TicketCloseDeleteView(interaction.user.id),
+            )
+        except discord.HTTPException:
+            logger.exception("Could not send ticket open message")
+            await interaction.followup.send("工單頻道已建立，但無法發送控制按鈕訊息。", ephemeral=True)
+            msg = None
+        try:
+            with closing(sqlite3_connect(database_path)) as connection, connection:
+                connection.execute(
+                    "UPDATE tickets SET message_id = ? WHERE channel_id = ? AND status = 'open'",
+                    (msg.id if msg else None, channel.id),
+                )
+        except sqlite3.Error:
+            logger.exception("Could not store ticket message_id")
 
     class TicketCloseDeleteView(discord.ui.View):
         def __init__(self, owner_id: int):
@@ -1813,6 +1843,35 @@ def register_community_features(
             color=discord.Color.gold(),
         )
         await interaction.response.send_message(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+
+    async def _restore_tickets() -> None:
+        """Bot 重啟後重新註冊所有未結束工單的關閉/刪除按鈕視圖。"""
+        try:
+            with closing(sqlite3_connect(database_path)) as connection:
+                rows = connection.execute(
+                    "SELECT message_id, channel_id, user_id FROM tickets WHERE status = 'open' AND message_id IS NOT NULL"
+                ).fetchall()
+        except sqlite3.Error:
+            logger.exception("無法讀取工單設定以重新註冊按鈕")
+            return
+        for message_id, channel_id, owner_id in rows:
+            try:
+                channel = client.get_channel(channel_id) if channel_id else None
+                if channel is None:
+                    try:
+                        channel = await client.fetch_channel(channel_id)
+                    except (discord.NotFound, discord.HTTPException):
+                        continue
+                try:
+                    await channel.fetch_message(message_id)
+                except (discord.NotFound, discord.HTTPException):
+                    continue
+                view = TicketCloseDeleteView(owner_id)
+                client.add_view(view, message_id=message_id)
+            except discord.HTTPException:
+                logger.warning("重新註冊工單按鈕失敗 message_id=%s", message_id)
+
+    _STARTUP_TASKS.append(_restore_tickets)
 
     client.tree.add_command(invites_group)
 
@@ -2098,29 +2157,9 @@ def register_giveaway_features(
     async def _start_giveaway_worker() -> None:
         await manager.start_worker()
 
-    client.setup_hook = _start_giveaway_worker
+    _STARTUP_TASKS.append(_start_giveaway_worker)
 
-    giveaway_group = app_commands.Group(
-        name="giveaway",
-        description="Create and manage automatic giveaways",
-        guild_only=True,
-    )
-
-    @giveaway_group.command(name="create", description="Create a button-based automatic giveaway")
-    @app_commands.checks.has_permissions(manage_guild=True)
-    @app_commands.describe(
-        prize="Giveaway prize",
-        duration_minutes="Duration in minutes (1 to 10080)",
-        winners="Number of winners (1 to 20)",
-        channel="Publish channel (default: current channel)",
-    )
-    async def giveaway_create(
-        interaction: discord.Interaction,
-        prize: str,
-        duration_minutes: app_commands.Range[int, 1, 10080],
-        winners: app_commands.Range[int, 1, 20] = 1,
-        channel: discord.TextChannel | None = None,
-    ) -> None:
+    async def _giveaway_create(interaction: discord.Interaction, prize: str, duration_minutes: int, winners: int, channel: discord.TextChannel | None = None) -> None:
         guild_id = interaction.guild_id
         if guild_id is None:
             await interaction.response.send_message("此指令只能在伺服器中使用。", ephemeral=True)
@@ -2162,9 +2201,7 @@ def register_giveaway_features(
             logger.exception("Could not save giveaway")
         await interaction.response.send_message("抽獎已建立。", ephemeral=True)
 
-    @giveaway_group.command(name="list", description="List completed and announced giveaways in this server")
-    @app_commands.checks.has_permissions(manage_guild=True)
-    async def giveaway_list(interaction: discord.Interaction) -> None:
+    async def _giveaway_list(interaction: discord.Interaction) -> None:
         guild_id = interaction.guild_id
         if guild_id is None:
             await interaction.response.send_message("此指令只能在伺服器中使用。", ephemeral=True)
@@ -2181,10 +2218,7 @@ def register_giveaway_features(
         embed = discord.Embed(title="抽獎紀錄", description="\n".join(lines), color=COLOR_PRIMARY)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    @giveaway_group.command(name="reroll", description="Re-roll winners for a completed giveaway")
-    @app_commands.checks.has_permissions(manage_guild=True)
-    @app_commands.describe(giveaway_id="Giveaway ID to re-roll (see /giveaway list)")
-    async def giveaway_reroll(interaction: discord.Interaction, giveaway_id: str) -> None:
+    async def _giveaway_reroll(interaction: discord.Interaction, giveaway_id: str) -> None:
         guild_id = interaction.guild_id
         if guild_id is None:
             await interaction.response.send_message("此指令只能在伺服器中使用。", ephemeral=True)
@@ -2196,7 +2230,66 @@ def register_giveaway_features(
         else:
             await interaction.followup.send(t.t(key, guild_id=guild_id), ephemeral=True)
 
-    client.tree.add_command(giveaway_group)
+    class GiveawayCreateModal(discord.ui.Modal, title="建立抽獎"):
+        prize = discord.ui.TextInput(label="獎品", max_length=200)
+        duration_minutes = discord.ui.TextInput(label="時間（分鐘，1-10080）", default="60", max_length=6)
+        winners = discord.ui.TextInput(label="中獎人數（1-20）", default="1", max_length=3)
+
+        async def on_submit(self, interaction: discord.Interaction) -> None:
+            try:
+                duration = max(1, min(10080, int(self.duration_minutes.value.strip())))
+            except ValueError:
+                await interaction.response.send_message("時間必須是數字。", ephemeral=True)
+                return
+            try:
+                winners_count = max(1, min(20, int(self.winners.value.strip())))
+            except ValueError:
+                await interaction.response.send_message("中獎人數必須是數字。", ephemeral=True)
+                return
+            await _giveaway_create(interaction, self.prize.value.strip(), duration, winners_count, None)
+
+    class GiveawayRerollModal(discord.ui.Modal, title="重新抽獎"):
+        giveaway_id = discord.ui.TextInput(label="抽獎 ID（見 /giveaway 列表）", max_length=100)
+
+        async def on_submit(self, interaction: discord.Interaction) -> None:
+            await _giveaway_reroll(interaction, self.giveaway_id.value.strip())
+
+    class GiveawaySelectView(discord.ui.View):
+        def __init__(self) -> None:
+            super().__init__(timeout=None)
+
+        @discord.ui.select(
+            placeholder="選擇抽獎功能",
+            min_values=1,
+            max_values=1,
+            options=[
+                discord.SelectOption(label="建立抽獎", value="create", description="建立新的自動抽獎"),
+                discord.SelectOption(label="列表", value="list", description="列出已完成的抽獎紀錄"),
+                discord.SelectOption(label="重新抽獎", value="reroll", description="重新抽出已完成抽獎的得主"),
+            ],
+        )
+        async def select_callback(self, interaction: discord.Interaction, select: discord.ui.Select) -> None:
+            choice = select.values[0]
+            if choice in ("create", "reroll"):
+                if not (interaction.guild and interaction.user.guild_permissions.manage_guild):
+                    await interaction.response.send_message("此功能需要伺服器管理權限。", ephemeral=True)
+                    return
+            if choice == "create":
+                await interaction.response.send_modal(GiveawayCreateModal())
+            elif choice == "list":
+                await _giveaway_list(interaction)
+            elif choice == "reroll":
+                await interaction.response.send_modal(GiveawayRerollModal())
+
+    @client.tree.command(name="giveaway", description="Create and manage automatic giveaways")
+    @app_commands.guild_only()
+    async def giveaway_menu(interaction: discord.Interaction) -> None:
+        embed = make_embed(
+            title="抽獎系統",
+            description="選擇要執行的功能：",
+            color=COLOR_PRIMARY,
+        )
+        await interaction.response.send_message(embed=embed, view=GiveawaySelectView(), ephemeral=True)
 
 
 # ===========================================================================
@@ -2301,15 +2394,7 @@ def register_rpg_features(
 ) -> None:
     initialize_rpg_database(database_path)
 
-    rpg_group = app_commands.Group(
-        name="rpg",
-        description="RPG 冒險系統",
-        guild_only=True,
-    )
-
-    @rpg_group.command(name="create", description="建立 RPG 角色")
-    @app_commands.describe(name="角色名稱（2 到 24 個字元）", class_id="職業（warrior/mage/archer/...）")
-    async def rpg_create(interaction: discord.Interaction, name: str, class_id: str = "warrior") -> None:
+    async def _rpg_create(interaction: discord.Interaction, name: str, class_id: str) -> None:
         user_id = interaction.user.id
         if not 2 <= len(name) <= 24:
             await interaction.response.send_message("角色名稱需為 2 到 24 個字元。", ephemeral=True)
@@ -2327,9 +2412,7 @@ def register_rpg_features(
             )
         await interaction.response.send_message(f"角色「{name}」已建立（職業：{CLASS_NAMES.get(class_id, class_id)}）。", ephemeral=True)
 
-    @rpg_group.command(name="profile", description="查看 RPG 角色資料")
-    @app_commands.describe(member="要查詢的成員（預設自己）")
-    async def rpg_profile(interaction: discord.Interaction, member: discord.Member | None = None) -> None:
+    async def _rpg_profile(interaction: discord.Interaction, member: discord.Member | None = None) -> None:
         target = member or interaction.user
         user_id = target.id
         with closing(_rpg_connect(database_path)) as connection:
@@ -2344,8 +2427,7 @@ def register_rpg_features(
         )
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    @rpg_group.command(name="adventure", description="野外冒險獲得經驗與金幣")
-    async def rpg_adventure(interaction: discord.Interaction) -> None:
+    async def _rpg_adventure(interaction: discord.Interaction) -> None:
         user_id = interaction.user.id
         now = time.time()
         with closing(_rpg_connect(database_path)) as connection, connection:
@@ -2371,7 +2453,45 @@ def register_rpg_features(
             f"🗡️ 野外冒險獲得 {gained_xp} EXP 與 {gained_gold} 金幣！（等級 {new_level}）", ephemeral=True
         )
 
-    client.tree.add_command(rpg_group)
+    class RPGCreateModal(discord.ui.Modal, title="建立 RPG 角色"):
+        name = discord.ui.TextInput(label="角色名稱（2 到 24 字元）", max_length=24)
+        class_id = discord.ui.TextInput(label="職業 ID（warrior/mage/archer/assassin/priest/knight/summoner/monk/bard/alchemist）", default="warrior", max_length=30)
+
+        async def on_submit(self, interaction: discord.Interaction) -> None:
+            await _rpg_create(interaction, self.name.value, self.class_id.value.strip().lower())
+
+    class RPGSelectView(discord.ui.View):
+        def __init__(self) -> None:
+            super().__init__(timeout=None)
+
+        @discord.ui.select(
+            placeholder="選擇 RPG 功能",
+            min_values=1,
+            max_values=1,
+            options=[
+                discord.SelectOption(label="建立角色", value="create", description="建立新的 RPG 角色"),
+                discord.SelectOption(label="冒險", value="adventure", description="野外冒險獲得 EXP 與金幣"),
+                discord.SelectOption(label="查看角色", value="profile", description="查看你的 RPG 資料"),
+            ],
+        )
+        async def select_callback(self, interaction: discord.Interaction, select: discord.ui.Select) -> None:
+            choice = select.values[0]
+            if choice == "create":
+                await interaction.response.send_modal(RPGCreateModal())
+            elif choice == "adventure":
+                await _rpg_adventure(interaction)
+            elif choice == "profile":
+                await _rpg_profile(interaction, None)
+
+    @client.tree.command(name="rpg", description="RPG 冒險系統")
+    @app_commands.guild_only()
+    async def rpg_menu(interaction: discord.Interaction) -> None:
+        embed = make_embed(
+            title="RPG 冒險",
+            description="選擇要執行的功能：",
+            color=COLOR_PRIMARY,
+        )
+        await interaction.response.send_message(embed=embed, view=RPGSelectView(), ephemeral=True)
 
 
 # ===========================================================================
@@ -2551,6 +2671,25 @@ def register_role_panel(
         registered_role_views.pop(mid, None)
         client.remove_view(registered_role_views.pop(mid, None), message_id=mid) if mid in registered_role_views else None
         await interaction.response.send_message("已移除身分組按鈕。", ephemeral=True)
+
+    async def _restore_role_panels() -> None:
+        """Bot 重啟後重新註冊所有角色面板的持久化按鈕視圖。"""
+        try:
+            with closing(sqlite3_connect(database_path)) as connection:
+                rows = connection.execute(
+                    "SELECT message_id, role_id FROM role_panels"
+                ).fetchall()
+        except sqlite3.Error:
+            logger.exception("無法讀取角色面板設定以重新註冊按鈕")
+            return
+        for message_id, role_id in rows:
+            view = RoleButtonView(role_id, 0)
+            try:
+                client.add_view(view, message_id=message_id)
+            except discord.HTTPException:
+                logger.warning("重新註冊角色面板按鈕失敗 message_id=%s", message_id)
+
+    _STARTUP_TASKS.append(_restore_role_panels)
 
     client.tree.add_command(role_group)
 
@@ -3429,6 +3568,16 @@ def create_bot() -> commands.Bot:
             logger.exception("Unhandled command error: %s", error)
             if not interaction.response.is_done():
                 await interaction.response.send_message("發生未知錯誤，請稍後再試。", ephemeral=True)
+
+    async def _run_startup_tasks() -> None:
+        """Bot 啟動時重新註冊所有持久化 View（角色面板、工單按鈕等）並啟動給獎工作者。"""
+        for task in _STARTUP_TASKS:
+            try:
+                await task()
+            except Exception:
+                logger.exception("啟動任務 %s 執行失敗", getattr(task, "__name__", task))
+
+    client.setup_hook = _run_startup_tasks
 
     return client
 
