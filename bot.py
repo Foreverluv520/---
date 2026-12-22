@@ -2159,7 +2159,7 @@ def register_giveaway_features(
                             ends_at_tw = datetime.fromtimestamp(ends_at_db, tz=TAIWAN_TZ)
                             weekday_names = ["一", "二", "三", "四", "五", "六", "日"]
                             weekday_str = weekday_names[ends_at_tw.weekday()]
-                            ends_at_formatted = ends_at_tw.strftime("%Y年%m月%d日（週%s）%H:%M") % weekday_str
+                            ends_at_formatted = ends_at_tw.strftime(f"%Y年%m月%d日（週{weekday_str}）%H:%M")
                             now_ts = time.time()
                             remaining = max(0, int(ends_at_db - now_ts))
                             remaining_hours = remaining // 3600
@@ -3178,7 +3178,7 @@ def register_giveaway_features(
         ends_at_tw = datetime.fromtimestamp(ends_at, tz=TAIWAN_TZ)
         weekday_names = ["一", "二", "三", "四", "五", "六", "日"]
         weekday_str = weekday_names[ends_at_tw.weekday()]
-        ends_at_formatted = ends_at_tw.strftime("%Y年%m月%d日（週%s）%H:%M") % weekday_str
+        ends_at_formatted = ends_at_tw.strftime(f"%Y年%m月%d日（週{weekday_str}）%H:%M")
 
         # 剩餘時間格式化
         now_ts = time.time()
