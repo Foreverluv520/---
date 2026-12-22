@@ -3926,14 +3926,6 @@ def register_giveaway_features(
     client.tree.add_command(role_group)
 
 
-    async def start_giveaway_worker() -> None:
-        nonlocal giveaway_worker_task
-        if giveaway_worker_task is None or giveaway_worker_task.done():
-            giveaway_worker_task = asyncio.create_task(giveaway_worker())
-
-    client.add_listener(start_giveaway_worker, "on_ready")
-
-
 async def run_bot(token: str) -> None:
     logger = get_logger()
     client: commands.Bot | None = None
