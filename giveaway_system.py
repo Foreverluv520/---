@@ -49,8 +49,28 @@ def sqlite3_connect(database_path: Path):
     return sqlite3.connect(database_path, timeout=10)
 
 
+def _add_column_if_missing(
+    connection: sqlite3.Connection, table: str, column: str, definition: str
+) -> None:
+    """若資料表缺少指定欄位，則以 ALTER TABLE 新增（安全 migration）。
+
+    使用 PRAGMA table_info() 檢查欄位是否已存在，避免重複新增。
+    """
+    existing = {
+        row[1]
+        for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
+    }
+    if column not in existing:
+        connection.execute(
+            f'ALTER TABLE {table} ADD COLUMN {column} {definition}'
+        )
+        logger.info(
+            "已新增缺失欄位 %s.%s (%s)", table, column, definition
+        )
+
+
 def initialize_giveaway_database(database_path: Path) -> None:
-    """確保抽獎相關資料表存在。"""
+    """確保抽獎相關資料表存在，並安全地為舊資料庫補齊缺欄位。"""
     database_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3_connect(database_path)) as connection, connection:
         connection.execute(
@@ -77,6 +97,17 @@ def initialize_giveaway_database(database_path: Path) -> None:
             )
             """
         )
+        # 為舊資料庫補齊可能缺失的欄位（安全 migration，不重複新增）
+        _add_column_if_missing(connection, "giveaways", "description", "TEXT")
+        _add_column_if_missing(connection, "giveaways", "participant_count", "INTEGER NOT NULL DEFAULT 0")
+        _add_column_if_missing(connection, "giveaways", "ended_at", "REAL")
+        _add_column_if_missing(connection, "giveaways", "notified_at", "REAL")
+        _add_column_if_missing(connection, "giveaways", "announced_at", "REAL")
+        _add_column_if_missing(connection, "giveaways", "winners_json", "TEXT DEFAULT '[]'")
+        _add_column_if_missing(connection, "giveaways", "notification_channel_id", "INTEGER")
+        _add_column_if_missing(connection, "giveaways", "notify_role_id", "INTEGER")
+        _add_column_if_missing(connection, "giveaways", "custom_notification_message", "TEXT")
+        _add_column_if_missing(connection, "giveaways", "notification_sent", "INTEGER DEFAULT 0")
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS giveaway_entries (
