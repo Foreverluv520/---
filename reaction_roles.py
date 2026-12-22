@@ -47,7 +47,6 @@ def initialize_role_panel_database(database_path: Path) -> None:
                 guild_id INTEGER NOT NULL,
                 channel_id INTEGER NOT NULL,
                 role_id INTEGER NOT NULL,
-                label TEXT NOT NULL DEFAULT '',
                 emoji TEXT NOT NULL DEFAULT ''
             )
             """
@@ -107,7 +106,7 @@ class RolePanelManager:
         with closing(sqlite3_connect(self.database_path)) as connection:
             row = connection.execute(
                 """
-                SELECT message_id, guild_id, channel_id, role_id, label, emoji
+                SELECT message_id, guild_id, channel_id, role_id, emoji
                 FROM role_panels WHERE message_id = ?
                 """,
                 (message_id,),
@@ -119,18 +118,17 @@ class RolePanelManager:
             "guild_id": row[1],
             "channel_id": row[2],
             "role_id": row[3],
-            "label": row[4],
-            "emoji": row[5],
+            "emoji": row[4],
         }
 
-    def _add_panel(self, message_id: int, guild_id: int, channel_id: int, role_id: int, label: str, emoji: str) -> None:
+    def _add_panel(self, message_id: int, guild_id: int, channel_id: int, role_id: int, emoji: str) -> None:
         with closing(sqlite3_connect(self.database_path)) as connection, connection:
             connection.execute(
                 """
-                INSERT OR REPLACE INTO role_panels (message_id, guild_id, channel_id, role_id, label, emoji)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT OR REPLACE INTO role_panels (message_id, guild_id, channel_id, role_id, emoji)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (message_id, guild_id, channel_id, role_id, label, emoji),
+                (message_id, guild_id, channel_id, role_id, emoji),
             )
 
     def _remove_panel(self, message_id: int) -> None:
@@ -144,7 +142,6 @@ class RolePanelManager:
         self,
         interaction: discord.Interaction,
         role: discord.Role,
-        label: str,
         channel: discord.TextChannel,
     ) -> discord.Message | None:
         """建立身分組按鈕面板。"""
@@ -205,7 +202,7 @@ class RolePanelManager:
             return None
 
         try:
-            self._add_panel(message.id, guild_id, channel.id, role.id, label, emoji)
+            self._add_panel(message.id, guild_id, channel.id, role.id, emoji)
         except sqlite3.Error:
             logger.exception("無法儲存身分組面板設定")
             try:
@@ -417,13 +414,11 @@ class RolePanelManager:
         @app_commands.checks.has_permissions(manage_roles=True)
         @app_commands.describe(
             role="要設定的身分組",
-            label="按鈕標籤（保留以供相容，將不再顯示）",
             channel="發布頻道",
         )
         async def rolebutton_create(
             interaction: discord.Interaction,
             role: discord.Role,
-            label: str | None = None,
             channel: discord.TextChannel | None = None,
         ) -> None:
             target_channel = channel or interaction.channel
@@ -433,7 +428,7 @@ class RolePanelManager:
                     ephemeral=True,
                 )
                 return
-            await self.create_role_panel(interaction, role, label or "", target_channel)
+            await self.create_role_panel(interaction, role, target_channel)
 
         @role_group.command(
             name="remove", description="移除一則身分組按鈕訊息"
