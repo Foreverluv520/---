@@ -1659,7 +1659,7 @@ def create_bot() -> commands.Bot:
                 output="",
                 result="failed",
                 error=str(error),
-                guild_id=interaction.guild_id,
+                guild=interaction.guild,
                 channel=interaction.channel,
                 duration_ms=None,
             )
@@ -3174,7 +3174,7 @@ def register_giveaway_features(
             return
 
         # 計算台灣時區的開獎時間
-        from datetime import timezone, timedelta
+        from datetime import datetime, timezone, timedelta
         TAIWAN_TZ = timezone(timedelta(hours=8))
         ends_at_tw = datetime.fromtimestamp(ends_at, tz=TAIWAN_TZ)
         weekday_names = ["一", "二", "三", "四", "五", "六", "日"]
