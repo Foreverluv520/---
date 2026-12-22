@@ -1547,7 +1547,7 @@ def register_community_features(
 
     async def open_ticket(interaction: discord.Interaction) -> None:
         if interaction.guild_id is None:
-            await interaction.response.send_message("此功能只能在伺服器中使用。", ephemeral=True)
+            await interaction.followup.send("此功能只能在伺服器中使用。", ephemeral=True)
             return
         guild_id = interaction.guild_id
         row = None
@@ -1557,7 +1557,7 @@ def register_community_features(
         except sqlite3.Error:
             logger.exception("Could not read ticket settings")
         if row is None:
-            await interaction.response.send_message("此伺服器尚未設定工單系統，請先使用 /ticket setup。", ephemeral=True)
+            await interaction.followup.send("此伺服器尚未設定工單系統，請先使用 /ticket setup。", ephemeral=True)
             return
         staff_role_id, category_id = row
         overwrites = {
@@ -1730,25 +1730,71 @@ def register_community_features(
     @ticket_group.command(name="panel", description="Publish ticket open panel in current channel")
     @app_commands.checks.has_permissions(manage_guild=True)
     async def ticket_panel(interaction: discord.Interaction):
-        guild_id = interaction.guild_id
-        if guild_id is None:
-            await interaction.response.send_message("此指令只能在伺服器中使用。", ephemeral=True)
-            return
-        embed = make_embed(
-            title=t.t("ticket.embed.title", guild_id=guild_id),
-            description=t.t("ticket.embed.description", guild_id=guild_id),
-            color=COLOR_PRIMARY,
+        await interaction.response.send_modal(TicketPanelModal())
+
+    class TicketPanelModal(discord.ui.Modal, title="發布工單面板"):
+        title_input = discord.ui.TextInput(
+            label="面板標題",
+            placeholder="例如：客服工單",
+            max_length=100,
+            required=False,
+            default="客服工單",
         )
-        msg = await interaction.channel.send(embed=embed, view=TicketOpenButtonView())
-        try:
-            with closing(sqlite3_connect(database_path)) as connection, connection:
-                connection.execute(
-                    "INSERT OR REPLACE INTO ticket_panels (message_id, guild_id, channel_id) VALUES (?, ?, ?)",
-                    (msg.id, guild_id, interaction.channel.id),
-                )
-        except sqlite3.Error:
-            logger.exception("Could not save ticket panel")
-        await interaction.response.send_message("工單面板已發布。", ephemeral=True)
+        description_input = discord.ui.TextInput(
+            label="面板描述",
+            placeholder="例如：需要協助請點擊下方按鈕",
+            style=discord.TextStyle.paragraph,
+            max_length=500,
+            required=False,
+            default="需要協助請點擊下方按鈕建立工單。",
+        )
+        channel_input = discord.ui.TextInput(
+            label="目標頻道（輸入頻道名稱或 ID，預設當前頻道）",
+            max_length=100,
+            required=False,
+        )
+
+        async def on_submit(self, interaction: discord.Interaction) -> None:
+            guild_id = interaction.guild_id
+            if guild_id is None:
+                await interaction.response.send_message("此指令只能在伺服器中使用。", ephemeral=True)
+                return
+
+            channel_str = self.channel_input.value.strip()
+            target_channel = interaction.channel
+            if channel_str:
+                try:
+                    target_channel = interaction.guild.get_channel(int(channel_str))
+                except ValueError:
+                    target_channel = None
+                if target_channel is None:
+                    target_channel = discord.utils.get(interaction.guild.text_channels, name=channel_str)
+                if not isinstance(target_channel, discord.TextChannel):
+                    await interaction.response.send_message(f"找不到頻道：{channel_str}", ephemeral=True)
+                    return
+
+            embed = make_embed(
+                title=self.title_input.value.strip() or "客服工單",
+                description=self.description_input.value.strip() or "需要協助請點擊下方按鈕建立工單。",
+                color=COLOR_PRIMARY,
+            )
+            try:
+                msg = await target_channel.send(embed=embed, view=TicketOpenButtonView())
+            except discord.HTTPException:
+                logger.exception("Could not send ticket panel")
+                await interaction.response.send_message("無法發布工單面板。", ephemeral=True)
+                return
+            try:
+                with closing(sqlite3_connect(database_path)) as connection, connection:
+                    connection.execute(
+                        "INSERT OR REPLACE INTO ticket_panels (message_id, guild_id, channel_id) VALUES (?, ?, ?)",
+                        (msg.id, guild_id, target_channel.id),
+                    )
+            except sqlite3.Error:
+                logger.exception("Could not save ticket panel")
+            await interaction.response.send_message(
+                f"工單面板已發布到 {target_channel.mention}。", ephemeral=True
+            )
 
     class TicketOpenButtonView(discord.ui.View):
         def __init__(self):
@@ -2345,6 +2391,7 @@ def register_giveaway_features(
         giveaway_id = discord.ui.TextInput(label="抽獎 ID（見 /giveaway 列表）", max_length=100)
 
         async def on_submit(self, interaction: discord.Interaction) -> None:
+            await interaction.response.defer(ephemeral=True)
             await _giveaway_reroll(interaction, self.giveaway_id.value.strip())
 
     class GiveawaySelectView(discord.ui.View):
