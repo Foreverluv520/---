@@ -1103,10 +1103,13 @@ def make_giveaway_embed(
     countdown_seconds: int | None = None,
     description: str = "",
     giveaway_id: str = "",
+    title: str | None = None,
 ) -> discord.Embed:
+    embed_title = title if title else t.t("giveaway.embed.title", guild_id=guild_id, user_id=user_id)
+    embed_description = description if description else t.t("giveaway.embed.description", guild_id=guild_id, user_id=user_id, description=description)
     embed = make_embed(
-        title=t.t("giveaway.embed.title", guild_id=guild_id, user_id=user_id),
-        description=t.t("giveaway.embed.description", guild_id=guild_id, user_id=user_id, description=description),
+        title=embed_title,
+        description=embed_description,
         color=COLOR_PRIMARY,
     )
     add_field_safe(embed, t.t("giveaway.embed.host", guild_id=guild_id, user_id=user_id).format(host=host), "", inline=False)
@@ -1577,7 +1580,7 @@ def register_community_features(
             )
         except discord.HTTPException:
             logger.exception("Could not create ticket channel")
-            await interaction.response.send_message("無法建立工單頻道，請確認 Bot 權限。", ephemeral=True)
+            await interaction.followup.send("無法建立工單頻道，請確認 Bot 權限。", ephemeral=True)
             return
         try:
             with closing(sqlite3_connect(database_path)) as connection, connection:
@@ -1587,7 +1590,7 @@ def register_community_features(
                 )
         except sqlite3.Error:
             logger.exception("Could not insert ticket record")
-        await interaction.response.send_message(f"工單已建立：{channel.mention}", ephemeral=True)
+        await interaction.followup.send(f"工單已建立：{channel.mention}", ephemeral=True)
         try:
             msg = await channel.send(
                 f"{interaction.user.mention} 工單已開啟，支援人員將會協助你。",
@@ -1753,6 +1756,7 @@ def register_community_features(
 
         @discord.ui.button(label="建立工單", style=discord.ButtonStyle.primary, emoji="🎫", custom_id="ticket:open")
         async def open_callback(self, interaction: discord.Interaction, button: discord.ui.Button):
+            await interaction.response.defer(ephemeral=True)
             await open_ticket(interaction)
 
     client.add_view(TicketOpenButtonView())
@@ -2217,7 +2221,16 @@ def register_giveaway_features(
 
     _STARTUP_TASKS.append(_start_giveaway_worker)
 
-    async def _giveaway_create(interaction: discord.Interaction, prize: str, duration_minutes: int, winners: int, channel: discord.TextChannel | None = None) -> None:
+    async def _giveaway_create(
+        interaction: discord.Interaction,
+        prize: str,
+        duration_minutes: int,
+        winners: int,
+        channel: discord.TextChannel | None = None,
+        host: str | None = None,
+        title: str | None = None,
+        description: str | None = None,
+    ) -> None:
         guild_id = interaction.guild_id
         if guild_id is None:
             await interaction.response.send_message("此指令只能在伺服器中使用。", ephemeral=True)
@@ -2233,12 +2246,14 @@ def register_giveaway_features(
             guild_id=guild_id,
             user_id=interaction.user.id,
             prize=prize,
-            host=interaction.user.mention,
+            host=host or interaction.user.mention,
             winner_count=winners,
             participant_count=0,
             ends_at=ends_at,
             countdown_seconds=int(duration_minutes * 60),
             giveaway_id=giveaway_id,
+            title=title,
+            description=description,
         )
         try:
             message = await target_channel.send(embed=embed, view=GiveawayView(giveaway_id, manager))
@@ -2289,6 +2304,9 @@ def register_giveaway_features(
             await interaction.followup.send(t.t(key, guild_id=guild_id), ephemeral=True)
 
     class GiveawayCreateModal(discord.ui.Modal, title="建立抽獎"):
+        title_input = discord.ui.TextInput(label="抽獎標題", placeholder="例如：🎉 週末抽獎活動", max_length=100, required=False, default="🎉 抽獎")
+        description_input = discord.ui.TextInput(label="抽獎描述", placeholder="例如：參加即有機會獲得豐富獎品！", style=discord.TextStyle.paragraph, max_length=500, required=False)
+        host_input = discord.ui.TextInput(label="主持人（提及或 ID，預設為你）", placeholder="例如：@使用者 或 123456789", max_length=100, required=False)
         prize = discord.ui.TextInput(label="獎品", max_length=200)
         duration_minutes = discord.ui.TextInput(label="時間（分鐘，1-10080）", default="60", max_length=6)
         winners = discord.ui.TextInput(label="中獎人數（1-20）", default="1", max_length=3)
@@ -2304,7 +2322,19 @@ def register_giveaway_features(
             except ValueError:
                 await interaction.response.send_message("中獎人數必須是數字。", ephemeral=True)
                 return
-            await _giveaway_create(interaction, self.prize.value.strip(), duration, winners_count, None)
+            host = self.host_input.value.strip() if self.host_input.value.strip() else None
+            title = self.title_input.value.strip() if self.title_input.value.strip() else None
+            description = self.description_input.value.strip() if self.description_input.value.strip() else None
+            await _giveaway_create(
+                interaction,
+                self.prize.value.strip(),
+                duration,
+                winners_count,
+                None,
+                host=host,
+                title=title,
+                description=description,
+            )
 
     class GiveawayRerollModal(discord.ui.Modal, title="重新抽獎"):
         giveaway_id = discord.ui.TextInput(label="抽獎 ID（見 /giveaway 列表）", max_length=100)
@@ -2617,7 +2647,7 @@ def register_role_panel(
                 return True
             return True
 
-        @discord.ui.button(label="✅ 取得身份組", style=discord.ButtonStyle.success, custom_id="role:add", emoji="✅")
+        @discord.ui.button(label="取得身份組", style=discord.ButtonStyle.success, custom_id="role:add", emoji="✅")
         async def add_button(self, interaction: discord.Interaction, button: discord.ui.Button):
             guild = interaction.guild
             if guild is None:
@@ -2633,7 +2663,7 @@ def register_role_panel(
             except discord.HTTPException:
                 await interaction.response.send_message("無法領取身分組，請確認 Bot 權限。", ephemeral=True)
 
-        @discord.ui.button(label="❌ 移除身份組", style=discord.ButtonStyle.danger, custom_id="role:remove", emoji="❌")
+        @discord.ui.button(label="移除身份組", style=discord.ButtonStyle.danger, custom_id="role:remove", emoji="❌")
         async def remove_button(self, interaction: discord.Interaction, button: discord.ui.Button):
             guild = interaction.guild
             if guild is None:
