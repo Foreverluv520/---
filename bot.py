@@ -2094,7 +2094,11 @@ def register_giveaway_features(
     t: TranslationManager,
 ) -> None:
     manager = GiveawayManager(client, database_path, t, send_log=send_log)
-    client.loop.create_task(manager.start_worker())
+
+    async def _start_giveaway_worker() -> None:
+        await manager.start_worker()
+
+    client.setup_hook = _start_giveaway_worker
 
     giveaway_group = app_commands.Group(
         name="giveaway",
