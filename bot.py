@@ -2164,7 +2164,8 @@ def register_giveaway_features(
                             remaining = max(0, int(ends_at_db - now_ts))
                             remaining_hours = remaining // 3600
                             remaining_minutes = (remaining % 3600) // 60
-                            countdown_text = f"⏳ 剩餘 {remaining_hours} 小時 {remaining_minutes} 分鐘"
+                            remaining_seconds = remaining % 60
+                            countdown_text = f"⏳ 剩餘 {remaining_hours} 小時 {remaining_minutes} 分 {remaining_seconds} 秒"
                             new_embed = discord.Embed(
                                 title="🎉 抽獎",
                                 color=discord.Color.gold(),
@@ -3085,7 +3086,7 @@ def register_giveaway_features(
                     await announce_giveaway(giveaway_id)
             except sqlite3.Error:
                 logger.exception("Giveaway worker database operation failed")
-            await asyncio.sleep(15)
+            await asyncio.sleep(5)
 
     giveaway_group = app_commands.Group(
         name="giveaway",
