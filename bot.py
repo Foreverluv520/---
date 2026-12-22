@@ -581,8 +581,7 @@ def initialize_giveaway_database() -> None:
                 message_id INTEGER PRIMARY KEY,
                 guild_id INTEGER NOT NULL,
                 channel_id INTEGER NOT NULL,
-                role_id INTEGER NOT NULL,
-                label TEXT NOT NULL
+                role_id INTEGER NOT NULL
             )
             """
         )
@@ -2729,7 +2728,7 @@ def register_giveaway_features(
             """
         ).fetchall()
         role_panels = connection.execute(
-            "SELECT message_id, role_id, label FROM role_panels"
+            "SELECT message_id, role_id FROM role_panels"
         ).fetchall()
 
         for giveaway_id, message_id in active_giveaways:
@@ -2745,8 +2744,8 @@ def register_giveaway_features(
             view = GiveawayResultView(giveaway_id)
             client.add_view(view, message_id=message_id)
             registered_giveaway_result_views[giveaway_id] = view
-        for message_id, role_id, label in role_panels:
-            view = RoleToggleView(role_id, label)
+        for message_id, role_id in role_panels:
+            view = RoleToggleView(role_id, role_panel_manager)
             client.add_view(view, message_id=message_id)
             registered_role_views[message_id] = view
 
@@ -3706,13 +3705,11 @@ def register_giveaway_features(
     @app_commands.checks.has_permissions(manage_roles=True)
     @app_commands.describe(
         role="要讓成員自行領取的身分組",
-        label="按鈕文字",
         channel="發布按鈕的文字頻道",
     )
     async def rolebutton_create(
         interaction: discord.Interaction,
         role: discord.Role,
-        label: str,
         channel: discord.TextChannel,
     ) -> None:
         if interaction.guild is None:
@@ -3724,14 +3721,6 @@ def register_giveaway_features(
         if role.guild.id != interaction.guild.id or channel.guild.id != interaction.guild.id:
             await interaction.response.send_message(
                 "身分組和頻道必須屬於目前的伺服器。",
-                ephemeral=True,
-            )
-            return
-
-        label = label.strip()
-        if not 1 <= len(label) <= 80:
-            await interaction.response.send_message(
-                "按鈕文字需為 1 到 80 個字元。",
                 ephemeral=True,
             )
             return
@@ -3777,7 +3766,7 @@ def register_giveaway_features(
             ),
             color=discord.Color.blurple(),
         )
-        view = RoleToggleView(role.id, label)
+        view = RoleToggleView(role.id, role_panel_manager)
         try:
             message = await channel.send(embed=embed, view=view)
             with closing(
@@ -3786,15 +3775,14 @@ def register_giveaway_features(
                 connection.execute(
                     """
                     INSERT INTO role_panels (
-                        message_id, guild_id, channel_id, role_id, label
-                    ) VALUES (?, ?, ?, ?, ?)
+                        message_id, guild_id, channel_id, role_id
+                    ) VALUES (?, ?, ?, ?)
                     """,
                     (
                         message.id,
                         interaction.guild.id,
                         channel.id,
                         role.id,
-                        label,
                     ),
                 )
         except discord.HTTPException as error:
