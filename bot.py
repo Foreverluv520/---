@@ -2608,8 +2608,10 @@ def create_bot() -> commands.Bot:
 
     @client.tree.command(name="status", description="設定機器人狀態（僅機器人擁有者）")
     @app_commands.guild_only()
-    @app_commands.checks.is_owner()
     async def status_command(interaction: discord.Interaction, status_text: str) -> None:
+        if not await client.is_owner(interaction.user):
+            await interaction.response.send_message("只有機器人擁有者可以使用這個指令。", ephemeral=True)
+            return
         await client.change_presence(activity=discord.Game(name=status_text))
         await interaction.response.send_message("狀態已更新。", ephemeral=True)
 
