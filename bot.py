@@ -1641,30 +1641,88 @@ def register_community_features(
 
     @ticket_group.command(name="setup", description="Set support role and ticket category")
     @app_commands.checks.has_permissions(manage_guild=True)
-    @app_commands.describe(staff_role="Support role that can view and handle tickets", category="Category for ticket channels (optional)")
-    async def ticket_setup(interaction: discord.Interaction, staff_role: discord.Role, category: discord.CategoryChannel | None = None):
-        guild_id = interaction.guild_id
-        if guild_id is None:
-            await interaction.response.send_message("此指令只能在伺服器中使用。", ephemeral=True)
-            return
-        try:
-            with closing(sqlite3_connect(database_path)) as connection, connection:
-                connection.execute(
-                    """
-                    INSERT INTO ticket_settings (guild_id, staff_role_id, category_id)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT(guild_id) DO UPDATE SET staff_role_id = excluded.staff_role_id, category_id = excluded.category_id
-                    """,
-                    (guild_id, staff_role.id, category.id if category else None),
-                )
-        except sqlite3.Error:
-            logger.exception("Could not save ticket settings")
-            await interaction.response.send_message("資料庫錯誤，請稍後再試。", ephemeral=True)
-            return
-        cat_name = category.name if category else "無"
-        await interaction.response.send_message(
-            f"工單已設定：支援身分組 {staff_role.mention}，分類 {cat_name}。", ephemeral=True
+    async def ticket_setup(interaction: discord.Interaction) -> None:
+        await interaction.response.send_modal(TicketSetupModal())
+
+    class TicketSetupModal(discord.ui.Modal, title="工單設置"):
+        title_input = discord.ui.TextInput(
+            label="面板標題",
+            placeholder="例如：客服工單",
+            max_length=100,
+            required=True,
         )
+        description_input = discord.ui.TextInput(
+            label="面板描述",
+            placeholder="例如：需要協助請點擊下方按鈕",
+            style=discord.TextStyle.paragraph,
+            max_length=500,
+            required=True,
+        )
+        channel_input = discord.ui.TextInput(
+            label="目標頻道（輸入頻道名稱或 ID）",
+            placeholder="例如：support 或 123456789",
+            max_length=100,
+            required=True,
+        )
+        staff_input = discord.ui.TextInput(
+            label="支援身分組（輸入身分組名稱或 ID）",
+            placeholder="例如：管理員 或 123456789",
+            max_length=100,
+            required=True,
+        )
+
+        async def on_submit(self, interaction: discord.Interaction) -> None:
+            guild_id = interaction.guild_id
+            if guild_id is None:
+                await interaction.response.send_message("此指令只能在伺服器中使用。", ephemeral=True)
+                return
+
+            # 解析頻道
+            channel = None
+            channel_str = self.channel_input.value.strip()
+            if channel_str:
+                try:
+                    channel = interaction.guild.get_channel(int(channel_str))
+                except ValueError:
+                    channel = None
+                if channel is None:
+                    channel = discord.utils.get(interaction.guild.text_channels, name=channel_str)
+                if channel is None:
+                    await interaction.response.send_message(f"找不到頻道：{channel_str}", ephemeral=True)
+                    return
+
+            # 解析身分組
+            staff_role = None
+            staff_str = self.staff_input.value.strip()
+            if staff_str:
+                try:
+                    staff_role = interaction.guild.get_role(int(staff_str))
+                except ValueError:
+                    staff_role = None
+                if staff_role is None:
+                    staff_role = discord.utils.get(interaction.guild.roles, name=staff_str)
+                if staff_role is None:
+                    await interaction.response.send_message(f"找不到身分組：{staff_str}", ephemeral=True)
+                    return
+
+            try:
+                with closing(sqlite3_connect(database_path)) as connection, connection:
+                    connection.execute(
+                        """
+                        INSERT INTO ticket_settings (guild_id, staff_role_id, category_id)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT(guild_id) DO UPDATE SET staff_role_id = excluded.staff_role_id, category_id = excluded.category_id
+                        """,
+                        (guild_id, staff_role.id if staff_role else None, channel.id if channel else None),
+                    )
+            except sqlite3.Error:
+                logger.exception("Could not save ticket settings")
+                await interaction.response.send_message("資料庫錯誤，請稍後再試。", ephemeral=True)
+                return
+            await interaction.response.send_message(
+                f"工單已設定：標題={self.title_input.value}\n描述={self.description_input.value}\n頻道={channel.mention if channel else '無'}\n支援身分組={staff_role.mention if staff_role else '無'}。",
+                ephemeral=True,
+            )
 
     @ticket_group.command(name="panel", description="Publish ticket open panel in current channel")
     @app_commands.checks.has_permissions(manage_guild=True)
@@ -3245,7 +3303,7 @@ def register_command_logs(
     database_path: Path,
     send_log,
     t: TranslationManager,
-) -> None:
+) -> CommandLogsManager:
     manager = CommandLogsManager(database_path, send_log_callback=send_log, t=t)
 
     @client.tree.command(name="ping", description="Check if the bot is online")
@@ -3254,6 +3312,8 @@ def register_command_logs(
         await interaction.response.defer()
         latency = (time.time() - start) * 1000
         await interaction.followup.send(f"🏓 Pong! 延遲：{latency:.0f} ms", ephemeral=True)
+
+    return manager
 
 
 # ===========================================================================
@@ -3523,7 +3583,73 @@ def create_bot() -> commands.Bot:
     welcome_manager.register_commands(client.tree)
 
     register_message_logs(client=client, logger=logger, database_path=DATABASE_PATH, send_log=send_log_callback, make_log_embed=make_log_embed, t=i18n_manager)
-    register_command_logs(client=client, logger=logger, database_path=DATABASE_PATH, send_log=send_log_callback, t=i18n_manager)
+    command_logs_manager = register_command_logs(client=client, logger=logger, database_path=DATABASE_PATH, send_log=send_log_callback, t=i18n_manager)
+
+    # 全域指令日誌：每次斜線指令執行（成功或失敗）都記錄並發送到日誌頻道
+    @client.event
+    async def on_app_command_completion(interaction: discord.Interaction, command: app_commands.Command) -> None:
+        guild = interaction.guild
+        channel = interaction.channel
+        user = interaction.user
+        params = {}
+        try:
+            if interaction.namespace:
+                for key, value in vars(interaction.namespace).items():
+                    if key not in ("guild", "channel", "user", "member"):
+                        params[key] = value
+        except Exception:
+            params = {}
+        await command_logs_manager.log_command(
+            guild=guild,
+            channel=channel,
+            user=user,
+            command_name=command.name,
+            params=params,
+            output="",
+            result="success",
+        )
+
+    @client.event
+    async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
+        guild = interaction.guild
+        channel = interaction.channel
+        user = interaction.user
+        params = {}
+        try:
+            if interaction.namespace:
+                for key, value in vars(interaction.namespace).items():
+                    if key not in ("guild", "channel", "user", "member"):
+                        params[key] = value
+        except Exception:
+            params = {}
+        error_str = str(error)
+        result = "failure"
+        if isinstance(error, app_commands.MissingPermissions):
+            error_str = "Missing required permissions"
+        elif isinstance(error, app_commands.CommandNotFound):
+            error_str = "Command not found"
+        await command_logs_manager.log_command(
+            guild=guild,
+            channel=channel,
+            user=user,
+            command_name=getattr(interaction.command, "name", "unknown") if interaction.command else "unknown",
+            params=params,
+            output="",
+            result=result,
+            error=error_str,
+        )
+        # 既有的回覆邏輯
+        if isinstance(error, app_commands.MissingPermissions):
+            if not interaction.response.is_done():
+                await interaction.response.send_message("你缺少必要權限。", ephemeral=True)
+        elif isinstance(error, app_commands.CommandNotFound):
+            if not interaction.response.is_done():
+                await interaction.response.send_message("找不到指令。", ephemeral=True)
+        else:
+            logger.exception("Unhandled command error: %s", error)
+            if not interaction.response.is_done():
+                await interaction.response.send_message("發生未知錯誤，請稍後再試。", ephemeral=True)
+
     register_say_command(client.tree, i18n_manager, DATABASE_PATH)
 
     # Welcome/leave events
@@ -3556,18 +3682,6 @@ def create_bot() -> commands.Bot:
                 (guild_id, channel.id),
             )
         await interaction.response.send_message(f"日誌頻道已設為 {channel.mention}。", ephemeral=True)
-
-    # Error handler
-    @client.tree.error
-    async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
-        if isinstance(error, app_commands.MissingPermissions):
-            await interaction.response.send_message("你缺少必要權限。", ephemeral=True)
-        elif isinstance(error, app_commands.CommandNotFound):
-            await interaction.response.send_message("找不到指令。", ephemeral=True)
-        else:
-            logger.exception("Unhandled command error: %s", error)
-            if not interaction.response.is_done():
-                await interaction.response.send_message("發生未知錯誤，請稍後再試。", ephemeral=True)
 
     async def _run_startup_tasks() -> None:
         """Bot 啟動時重新註冊所有持久化 View（角色面板、工單按鈕等）並啟動給獎工作者。"""
