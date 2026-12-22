@@ -2745,7 +2745,7 @@ def register_giveaway_features(
             client.add_view(view, message_id=message_id)
             registered_giveaway_result_views[giveaway_id] = view
         for message_id, role_id in role_panels:
-            view = RoleToggleView(role_id, role_panel_manager)
+            view = RoleToggleView(role_id)
             client.add_view(view, message_id=message_id)
             registered_role_views[message_id] = view
 
@@ -3766,7 +3766,7 @@ def register_giveaway_features(
             ),
             color=discord.Color.blurple(),
         )
-        view = RoleToggleView(role.id, role_panel_manager)
+        view = RoleToggleView(role.id)
         try:
             message = await channel.send(embed=embed, view=view)
             with closing(
